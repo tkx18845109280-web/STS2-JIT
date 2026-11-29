@@ -104,15 +104,7 @@ public static class Entry
             // Preserve safe method metadata locally without exposing exception
             // messages, request URLs, credentials or source paths in the view.
             SetupDiagnosticResult diagnostic = SetupDiagnostics.Record(error, stage, documents);
-            string description = error switch
-            {
-                UnauthorizedAccessException => "Steam did not confirm that this account owns the game.",
-                SteamLoginFailedException => "Steam sign-in failed.",
-                InvalidDataException => "The downloaded game files could not be prepared for this launcher version.",
-                IOException => "Storage or file access failed. Check free space before retrying.",
-                TimeoutException => "Steam did not respond.",
-                _ => "Game setup stopped."
-            };
+            string description = SetupFailureDescription.Describe(error, stage);
             Status(description + "\n\n" + diagnostic.UserDetails);
         }
         finally { Volatile.Write(ref _active, 0); }
@@ -151,8 +143,13 @@ public static class Entry
         Status("Connecting to Steam for QR sign-in...");
         setStage(SetupStage.CreateSteamClient);
         using var client = new QrSignInClient();
+        setStage(SetupStage.ServerDirectory);
+        Status("Finding Steam connection servers...");
+        await client.FetchServersAsync(CancellationToken.None).ConfigureAwait(false);
         setStage(SetupStage.Connect);
-        await client.ConnectAsync(CancellationToken.None).ConfigureAwait(false);
+        await client.ConnectAsync(CancellationToken.None,
+            (attempt, total) => Status($"Connecting to Steam: server {attempt} of {total}..."))
+            .ConfigureAwait(false);
         setStage(SetupStage.QrAuth);
         QrAuthSession session = await client.Client.Authentication.BeginAuthSessionViaQRAsync(new AuthSessionDetails
         {
@@ -194,42 +191,4 @@ public static class Entry
 
     private static void Status(string message) => NativeStatus(message);
 
-    private sealed class QrSignInClient : IDisposable
-    {
-        private readonly SteamClient _steam = new(SteamClientConfiguration.Create());
-        private readonly CancellationTokenSource _end = new();
-        private readonly Task _pump;
-        private readonly TaskCompletionSource _connected =
-            new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        public QrSignInClient()
-        {
-            var callbacks = new CallbackManager(_steam);
-            callbacks.Subscribe<SteamClient.ConnectedCallback>(_ => _connected.TrySetResult());
-            callbacks.Subscribe<SteamClient.DisconnectedCallback>(_ =>
-                _connected.TrySetException(new IOException("Steam connection closed.")));
-            _pump = Task.Run(() =>
-            {
-                while (!_end.IsCancellationRequested)
-                    callbacks.RunWaitCallbacks(TimeSpan.FromMilliseconds(100));
-            });
-        }
-
-        public SteamClient Client => _steam;
-
-        public async Task ConnectAsync(CancellationToken cancellationToken)
-        {
-            _steam.Connect();
-            await _connected.Task.WaitAsync(TimeSpan.FromSeconds(30), cancellationToken).ConfigureAwait(false);
-        }
-
-        public void Dispose()
-        {
-            _end.Cancel();
-            _steam.Disconnect();
-            try { _pump.Wait(TimeSpan.FromSeconds(2)); }
-            catch (AggregateException) { }
-            _end.Dispose();
-        }
-    }
 }

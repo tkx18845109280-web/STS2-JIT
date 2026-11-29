@@ -1,5 +1,11 @@
 using System.Collections;
+using System.Net;
+using System.Net.Http;
+using System.Net.Sockets;
+using System.Net.WebSockets;
 using System.Runtime.CompilerServices;
+using SteamKit2;
+using STS2MobileIos.Steam.Downloads.Connection;
 using STS2SteamBootstrap;
 
 internal static class SetupDiagnosticsChecks
@@ -133,14 +139,116 @@ internal static class SetupDiagnosticsChecks
             RequireNoSecrets(report);
             ++checks;
 
-            string[] required = ["read-login", "create-steam-client", "connect", "qr-auth", "poll", "download", "prepare", "activate"];
+            string[] required = ["read-login", "create-steam-client", "server-directory", "connect", "qr-auth", "poll", "download", "prepare", "activate"];
             string[] identifiers = Enum.GetValues<SetupStage>().Select(SetupDiagnostics.StageIdentifier).ToArray();
             Require(required.All(identifiers.Contains), "A required fixed stage is missing");
             Require(SetupDiagnostics.StageIdentifier((SetupStage)int.MaxValue) == "unknown", "Unknown stage was not safely normalized");
             ++checks;
 
-            Console.WriteLine($"Setup diagnostics checks passed: {checks} groups (safe nested stacks, no secrets, write failure and bounds).");
+            var socket = new SocketException((int)SocketError.ConnectionRefused);
+            socket.Data[Secret] = SignedUrl;
+            var http = new HttpRequestException(HttpRequestError.ConnectionError, SignedUrl, socket, HttpStatusCode.BadGateway);
+            http.Data[SourcePath] = Secret;
+            var webSocket = new WebSocketException(WebSocketError.ConnectionClosedPrematurely, SignedUrl);
+            var finalHttp = new HttpRequestException(HttpRequestError.NameResolutionError, Secret);
+            var attempts = new SteamConnectionException("Fixed connection failure.",
+                new AggregateException(Secret, http, webSocket, finalHttp));
+            var network = SetupDiagnostics.Record(attempts, SetupStage.ServerDirectory, directory);
+            report = File.ReadAllText(file);
+            Require(network.LogWritten && report.Contains("stage=server-directory", StringComparison.Ordinal), "Server-directory diagnostics missing");
+            Require(report.Contains("HttpRequestError=ConnectionError(", StringComparison.Ordinal) &&
+                report.Contains("HttpRequestError=NameResolutionError(", StringComparison.Ordinal), "Aggregated HTTP attempt codes lost");
+            Require(report.Contains("HttpStatusCode=BadGateway(502)", StringComparison.Ordinal), "Safe HTTP status code missing");
+            Require(report.Contains("SocketErrorCode=ConnectionRefused(", StringComparison.Ordinal), "Safe socket code missing");
+            Require(report.Contains("WebSocketErrorCode=ConnectionClosedPrematurely(", StringComparison.Ordinal), "Safe WebSocket code missing");
+            Require(network.UserDetails.Contains("Network:", StringComparison.Ordinal) &&
+                network.UserDetails.Contains("SocketErrorCode=", StringComparison.Ordinal), "UI omitted available network codes");
+            Require(network.UserDetails.Length < 1000, "Network UI became an excessive exception dump");
+            RequireNoSecrets(report);
+            RequireNoSecrets(network.UserDetails);
+            ++checks;
+
+            // Use the production retry hierarchy, including the per-attempt
+            // connection wrapper. A small breadth-first exception limit used
+            // to omit all three innermost socket causes from this shape.
+            SocketError[] socketCodes = [SocketError.HostNotFound, SocketError.ConnectionRefused, SocketError.TimedOut];
+            var fullAttempts = new SteamConnectionException("Fixed final connection error.",
+                new AggregateException("Fixed attempts.", socketCodes.Select(code =>
+                    new SteamConnectionException("Fixed attempt.",
+                        new HttpRequestException(HttpRequestError.ConnectionError, Secret, new SocketException((int)code))))));
+            SetupDiagnostics.Record(fullAttempts, SetupStage.Connect, directory);
+            report = File.ReadAllText(file);
+            foreach (SocketError code in socketCodes)
+                Require(report.Contains("SocketErrorCode=" + code + "(", StringComparison.Ordinal),
+                    "A real inner socket cause was truncated by the retry wrappers.");
+            RequireNoSecrets(report);
+            ++checks;
+
+            var unknownCode = new HttpRequestException((HttpRequestError)987654, SignedUrl, null, (HttpStatusCode)799);
+            var numeric = SetupDiagnostics.Record(unknownCode, SetupStage.Connect, directory);
+            report = File.ReadAllText(file);
+            Require(numeric.LogWritten && report.Contains("HttpRequestError=987654\n", StringComparison.Ordinal) &&
+                report.Contains("HttpStatusCode=799\n", StringComparison.Ordinal), "Unknown enum codes were not recorded numerically");
+            RequireNoSecrets(report);
+            ++checks;
+
+            var networkUnsaved = SetupDiagnostics.Record(attempts, SetupStage.Connect, blocker);
+            Require(!networkUnsaved.LogWritten && networkUnsaved.UserDetails.Contains("Network:", StringComparison.Ordinal),
+                "A log write failure hid safe network codes");
+            Require(networkUnsaved.UserDetails.Contains("SteamConnectionException", StringComparison.Ordinal) &&
+                !networkUnsaved.UserDetails.Contains("Details saved", StringComparison.Ordinal), "Network write failure replaced the original or claimed success");
+            RequireNoSecrets(networkUnsaved.UserDetails);
+            ++checks;
+
+            checks += CheckFailureDescriptions(attempts, http, webSocket, socket);
+
+            Console.WriteLine($"Setup diagnostics checks passed: {checks} groups (safe stacks/network codes, classification, no secrets, write failure and bounds).");
         }
         finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    private static int CheckFailureDescriptions(params Exception[] networkErrors)
+    {
+        foreach (SetupStage stage in new[] { SetupStage.Connect, SetupStage.ServerDirectory, SetupStage.QrAuth, SetupStage.Poll })
+        {
+            string description = SetupFailureDescription.Describe(new IOException(SignedUrl), stage);
+            Require(description.Contains("Steam", StringComparison.Ordinal) &&
+                !description.Contains("Storage", StringComparison.Ordinal), "Connection-stage I/O was misclassified as storage");
+            RequireNoSecrets(description);
+        }
+        foreach (Exception error in networkErrors)
+        {
+            string description = SetupFailureDescription.Describe(error, SetupStage.Activate);
+            Require(description.Contains("Steam", StringComparison.Ordinal) &&
+                !description.Contains("Storage", StringComparison.Ordinal), "A typed network failure was misclassified by stage");
+            RequireNoSecrets(description);
+        }
+        var wrapped = new HostileException(new AggregateException(Secret,
+            new InvalidOperationException(Secret), new HttpRequestException(SignedUrl)));
+        string nested = SetupFailureDescription.Describe(wrapped, SetupStage.ReadLogin);
+        Require(nested.Contains("Steam connection", StringComparison.Ordinal), "A wrapped aggregate network failure was lost");
+        Require(wrapped.TextReads == 0, "Classification read exception text or Data");
+        RequireNoSecrets(nested);
+
+        string download = SetupFailureDescription.Describe(new IOException(Secret), SetupStage.Download);
+        Require(download.Contains("transfer", StringComparison.Ordinal) && download.Contains("file", StringComparison.Ordinal),
+            "Download I/O was attributed only to local storage");
+        RequireNoSecrets(download);
+
+        Require(SetupFailureDescription.Describe(new UnauthorizedAccessException(Secret), SetupStage.Connect) ==
+            "Steam did not confirm that this account owns the game.", "Ownership failure classification changed");
+        Require(SetupFailureDescription.Describe(new SteamLoginFailedException(EResult.AccessDenied), SetupStage.Poll) ==
+            "Steam sign-in failed.", "Login failure classification changed");
+        Require(SetupFailureDescription.Describe(new InvalidDataException(Secret), SetupStage.Download) ==
+            "The downloaded game files could not be prepared for this launcher version.", "Invalid game data classification changed");
+        Require(SetupFailureDescription.Describe(new IOException(Secret), SetupStage.Activate) ==
+            "Storage or file access failed. Check free space before retrying.", "Local activation I/O classification changed");
+        Require(SetupFailureDescription.Describe(new TimeoutException(Secret), SetupStage.Connect) ==
+            "Steam did not respond.", "Timeout classification changed");
+        Require(SetupFailureDescription.Describe(new TimeoutException(Secret, new HttpRequestException(SignedUrl)), SetupStage.Connect) ==
+            "Steam did not respond.", "An explicit timeout was replaced by its inner transport category");
+        Require(SetupFailureDescription.Describe(new PlatformNotSupportedException(Secret), SetupStage.CreateSteamClient) ==
+            "Game setup stopped.", "Unknown failure was assigned an unsupported cause");
+        return 4;
     }
 }

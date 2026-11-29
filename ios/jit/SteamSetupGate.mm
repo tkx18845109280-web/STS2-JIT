@@ -17,6 +17,8 @@
     self.retry.hidden = YES;
     self.qr.hidden = YES;
     self.notice.text = @"Starting SteamKit2 installer...";
+    if (self.jitReady) self.help.text = @"JIT setup has passed. This screen now connects to Steam and installs game files. "
+        @"Keep this app open during setup.";
     setenv("STS2_DOCUMENTS", self.documents.UTF8String, 1);
     NSString *framework = [NSBundle.mainBundle.privateFrameworksPath
         stringByAppendingPathComponent:@"sts2.framework/sts2"];
@@ -43,7 +45,7 @@ void sts2_launcher_status(const char *utf8) {
         if (!startupGate || startupGate.justInstalled) return;
         startupGate.notice.text = text;
         NSString *lower = text.lowercaseString;
-        startupGate.retry.hidden = !([lower containsString:@"stopped"] ||
+        startupGate.retry.hidden = !([text containsString:@"\nException: "] || [lower containsString:@"stopped"] ||
             [lower containsString:@"failed"] || [lower containsString:@"could not"] ||
             [lower containsString:@"did not"] || [lower containsString:@"not supported"]);
     });
@@ -82,6 +84,7 @@ void sts2_launcher_ready() {
         startupGate.justInstalled = YES;
         startupGate.qr.hidden = YES;
         startupGate.retry.hidden = YES;
+        startupGate.help.text = @"Installation is complete. Reopen the app and enable JIT again to play.";
         startupGate.notice.text = @"Slay the Spire 2 is installed.\n\n"
             @"Close this app fully and reopen it. Enable JIT again to boot the game.\n\n"
             @"The game's mod loader will use the patched Mono JIT and Harmony at runtime.";

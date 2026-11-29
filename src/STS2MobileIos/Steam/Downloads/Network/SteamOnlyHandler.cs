@@ -7,12 +7,19 @@ namespace STS2MobileIos.Steam.Downloads.Network;
 public sealed class SteamOnlyHandler : DelegatingHandler
 {
     private readonly CloudStorageAccess _cloudStorage;
+    private readonly SteamNetworkDiagnostics? _diagnostics;
 
-    public SteamOnlyHandler() : this(CreateTransport()) { }
+    public SteamOnlyHandler() : this(diagnostics: null) { }
+    public SteamOnlyHandler(SteamNetworkDiagnostics? diagnostics)
+        : this(CreateTransport(), CloudStorageAccess.None, diagnostics) { }
 
     // Internal injection allows tests to run without contacting any server.
-    internal SteamOnlyHandler(HttpMessageHandler transport, CloudStorageAccess cloudStorage = CloudStorageAccess.None) : base(transport) =>
+    internal SteamOnlyHandler(HttpMessageHandler transport, CloudStorageAccess cloudStorage = CloudStorageAccess.None,
+        SteamNetworkDiagnostics? diagnostics = null) : base(transport)
+    {
         _cloudStorage = cloudStorage;
+        _diagnostics = diagnostics;
+    }
 
     /// <summary>
     /// The one handler that may also GET from Steam Cloud's storage hosts
@@ -36,16 +43,44 @@ public sealed class SteamOnlyHandler : DelegatingHandler
     protected override HttpResponseMessage Send(HttpRequestMessage request,
         CancellationToken cancellationToken)
     {
-        Validate(request);
-        return RejectRedirect(base.Send(request, cancellationToken));
+        long generation = _diagnostics?.Generation ?? 0;
+        try
+        {
+            Validate(request);
+            return ObserveResponse(RejectRedirect(base.Send(request, cancellationToken)), generation);
+        }
+        catch (Exception error)
+        {
+            _diagnostics?.RecordFailure(generation, error);
+            throw;
+        }
     }
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,
         CancellationToken cancellationToken)
     {
-        Validate(request);
-        var response = await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
-        return RejectRedirect(response);
+        long generation = _diagnostics?.Generation ?? 0;
+        try
+        {
+            Validate(request);
+            var response = await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            return ObserveResponse(RejectRedirect(response), generation);
+        }
+        catch (Exception error)
+        {
+            _diagnostics?.RecordFailure(generation, error);
+            throw;
+        }
+    }
+
+    private HttpResponseMessage ObserveResponse(HttpResponseMessage response, long generation)
+    {
+        // Keep protocol handling in SteamKit. Preserve only a numeric error
+        // status when its WebSocket layer would otherwise discard the cause.
+        if ((int)response.StatusCode >= 400)
+            _diagnostics?.RecordFailure(generation, new HttpRequestException(
+                "A Steam HTTP request returned an error status.", null, response.StatusCode));
+        return response;
     }
 
     private void Validate(HttpRequestMessage request)

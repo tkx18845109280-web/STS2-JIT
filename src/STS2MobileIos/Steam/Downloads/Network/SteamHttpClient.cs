@@ -5,9 +5,9 @@ public static class SteamHttpClient
     // HttpClient's own default.
     private static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(100);
 
-    public static HttpClient Create(TimeSpan? timeout = null)
+    public static HttpClient Create(TimeSpan? timeout = null, SteamNetworkDiagnostics? diagnostics = null)
     {
-        return new HttpClient(new SteamOnlyHandler())
+        return new HttpClient(new SteamOnlyHandler(diagnostics))
         {
             Timeout = timeout ?? DefaultTimeout
         };

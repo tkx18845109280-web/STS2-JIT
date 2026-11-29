@@ -135,6 +135,34 @@ ef1898322c9f5c86dc1b0758b272a9c440823b4a41ca9a0b82a3aa6b3d206387
 
 ## JIT 实现与剩余验证
 
+### Steam connect 阶段与连接诊断
+
+`Stage: connect` 中的 `IOException` 不能单独说明磁盘空间不足。旧二维码客户端
+把 SteamKit 的所有 `DisconnectedCallback` 都转成了一个没有底层原因的 I/O 异常，
+界面又将其误归为存储故障。这个阶段已经经过 JIT 门禁和客户端初始化，正在连接
+Steam；它还没有证明 Steam 登录、游戏下载或游戏启动成功。
+
+连接现在先显式获取受限的 Steam 服务器目录，再最多尝试三个不同的允许端点，
+只使用原有策略允许的 WSS / 443。二维码登录与随后下载时的登录使用相同的重试
+规则；凭证拒绝会直接交给原有登录恢复流程，不在多个服务器上重复认证。
+目录请求有独立的 15 秒取消期限，避免 SteamKit 将 HttpClient.Timeout 改回 100 秒
+后使实际请求继续挂起。每次连接的旧回调会在新尝试前清理；取消与主动关闭不被
+当作新服务器的网络故障。
+
+网络 handler 会在 SteamKit 丢弃连接错误之前保留实际异常，并隔离不同尝试的
+诊断，避免晚到的旧错误覆盖新连接。`steam-setup-error.log` 的格式标记现在是
+`setup-diagnostics-v2`，记录固定阶段、异常类型、方法栈及可用的 HTTP / Socket /
+WebSocket 错误码；不记录账户、请求 URL、头部、正文或异常 Message/Data。
+连接失败会显示网络故障，下载阶段不明确的 I/O 故障会同时保留传输和文件访问
+两种可能。界面底部在安装阶段显示 JIT 检查已通过，避免继续把连接错误指向配对。
+
+离线检查能验证有限重试、取消、旧回调隔离、错误保留和提示分类；不能判定某台
+手机当前的 DNS、TLS、网络线路或远端服务是否可用。若仍失败，应提供新的完整
+诊断日志，其中 `server-directory` 和 `connect` 分别对应目录查询与连接尝试。
+
+参考：[SteamKit CMClient 的连接及断开契约](https://github.com/SteamRE/SteamKit/blob/3.4.0/SteamKit2/SteamKit2/Steam/CMClient.cs)、
+[SteamKit WebAPI 的默认超时设置](https://github.com/SteamRE/SteamKit/blob/3.4.0/SteamKit2/SteamKit2/Steam/WebAPI/SteamConfigurationWebAPIExtensions.cs)。
+
 ### Steam 安装阶段的 PlatformNotSupportedException
 
 SteamKit2 3.4.0 创建 `SteamClient` 时调用 `Process.StartTime`，而固定的

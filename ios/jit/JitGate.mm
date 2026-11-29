@@ -108,6 +108,7 @@ __attribute__((noinline, optnone, naked)) static void DetachPreparedJit() {
 @property(nonatomic, copy) NSDictionary *launchOptions;
 @property(nonatomic, strong) UIWindow *window;
 @property(nonatomic, strong) UILabel *notice;
+@property(nonatomic, strong) UILabel *help;
 @property(nonatomic, strong) UIButton *enableButton;
 @property(nonatomic, strong) UIImageView *qr;
 @property(nonatomic, strong) UIButton *retry;
@@ -208,6 +209,7 @@ static void ForwardLifecycle(id service, SEL selector, UIApplication *applicatio
     [self.retry addTarget:self action:@selector(retryBootstrap) forControlEvents:UIControlEventTouchUpInside];
     self.retry.hidden = YES;
     UILabel *help = [UILabel new];
+    self.help = help;
     help.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
     help.textColor = UIColor.secondaryLabelColor;
     help.numberOfLines = 0;

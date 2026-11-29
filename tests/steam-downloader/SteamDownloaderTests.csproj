@@ -10,5 +10,6 @@
     <!-- Exercise the production retry policy without native Keychain or Steam access. -->
     <Compile Include="../../src/STS2SteamBootstrap/SteamLoginRecovery.cs" Link="SteamLoginRecovery.cs" />
     <Compile Include="../../src/STS2SteamBootstrap/SetupDiagnostics.cs" Link="SetupDiagnostics.cs" />
+    <Compile Include="../../src/STS2SteamBootstrap/SetupFailureDescription.cs" Link="SetupFailureDescription.cs" />
   </ItemGroup>
 </Project>

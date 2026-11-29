@@ -1,5 +1,8 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Net.Http;
+using System.Net.Sockets;
+using System.Net.WebSockets;
 using System.Reflection;
 using System.Text;
 
@@ -8,7 +11,7 @@ namespace STS2SteamBootstrap;
 // Never use status text, server responses or account data as a stage identifier.
 internal enum SetupStage
 {
-    Initialize, ReadLogin, CreateSteamClient, Connect, QrAuth, Poll,
+    Initialize, ReadLogin, CreateSteamClient, ServerDirectory, Connect, QrAuth, Poll,
     SaveLogin, Download, Prepare, Activate, Ready,
 }
 
@@ -17,7 +20,9 @@ internal readonly record struct SetupDiagnosticResult(string UserDetails, bool L
 internal static class SetupDiagnostics
 {
     internal const string LogFileName = "steam-setup-error.log";
-    private const int MaximumExceptions = 8;
+    // Three connection attempts each carry a wrapper plus HTTP/TLS/socket
+    // inner exceptions. Keep their actual causes within the bounded report.
+    private const int MaximumExceptions = 16;
     private const int MaximumFrames = 16;
     private const int MaximumNameLength = 192;
 
@@ -26,6 +31,7 @@ internal static class SetupDiagnostics
         SetupStage.Initialize => "initialize",
         SetupStage.ReadLogin => "read-login",
         SetupStage.CreateSteamClient => "create-steam-client",
+        SetupStage.ServerDirectory => "server-directory",
         SetupStage.Connect => "connect",
         SetupStage.QrAuth => "qr-auth",
         SetupStage.Poll => "poll",
@@ -45,7 +51,8 @@ internal static class SetupDiagnostics
         string identifier = StageIdentifier(stage);
         string type = MetadataName(error.GetType().FullName);
         string? relevantMethod = null;
-        var report = new StringBuilder("setup-diagnostics-v1\n");
+        var networkCodes = new Dictionary<string, string>(StringComparer.Ordinal);
+        var report = new StringBuilder("setup-diagnostics-v2\n");
         report.Append("stage=").Append(identifier).Append('\n');
         report.Append("original-type=").Append(type).Append('\n');
 
@@ -63,6 +70,13 @@ internal static class SetupDiagnostics
                 report.AppendFormat(CultureInfo.InvariantCulture,
                     "exception[{0}] depth={1} type={2} hresult=0x{3:X8}\n",
                     count++, current.Depth, MetadataName(current.Error.GetType().FullName), current.Error.HResult);
+                foreach (var code in SafeNetworkCodes(current.Error))
+                {
+                    report.Append("  network ").Append(code.Key).Append('=').Append(code.Value).Append('\n');
+                    // At most four fixed keys are possible. Keep the later
+                    // inner/attempt code for the short UI; the log has all.
+                    networkCodes[code.Key] = code.Value;
+                }
                 var methods = SafeMethods(current.Error);
                 foreach (string method in methods) report.Append("  at ").Append(method).Append('\n');
                 if (methods.Count == 0) report.Append("  method-unavailable\n");
@@ -103,8 +117,34 @@ internal static class SetupDiagnostics
 
         string details = $"Stage: {identifier}\nException: {type}\n" +
             (relevantMethod is null ? "Method: unavailable" : "Method: " + relevantMethod) + "\n" +
+            (networkCodes.Count == 0 ? "" : "Network: " +
+                string.Join("; ", networkCodes.Select(code => code.Key + "=" + code.Value)) + "\n") +
             (written ? "Details saved to " + LogFileName + "." : "Could not save the diagnostic log.");
         return new SetupDiagnosticResult(details, written);
+    }
+
+    private static IEnumerable<KeyValuePair<string, string>> SafeNetworkCodes(Exception error)
+    {
+        if (error is HttpRequestException http)
+        {
+            yield return new("HttpRequestError", EnumCode(http.HttpRequestError));
+            if (http.StatusCode is { } status) yield return new("HttpStatusCode", EnumCode(status));
+        }
+        if (error is SocketException socket)
+            yield return new("SocketErrorCode", EnumCode(socket.SocketErrorCode));
+        if (error is WebSocketException webSocket)
+            yield return new("WebSocketErrorCode", EnumCode(webSocket.WebSocketErrorCode));
+    }
+
+    private static string EnumCode<T>(T value) where T : struct, Enum
+    {
+        // Only known enum metadata and an invariant numeric code; no exception
+        // text, URLs, response headers, hostnames or request bodies are read.
+        string? name = Enum.GetName(value);
+        long number = Convert.ToInt64(value, CultureInfo.InvariantCulture);
+        return name is null
+            ? string.Format(CultureInfo.InvariantCulture, "{0}", number)
+            : string.Format(CultureInfo.InvariantCulture, "{0}({1})", MetadataName(name), number);
     }
 
     private static List<string> SafeMethods(Exception error)
