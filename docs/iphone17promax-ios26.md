@@ -8,18 +8,20 @@
 StikDebug 启动入口、iPhone 构建配置和安装完整性检查。
 
 **本次已通过完整 Xcode 构建并生成未签名 IPA；尚未进行 iPhone 真机测试。**
-本次[成功构建](https://github.com/tkx18845109280-web/STS2-JIT/actions/runs/46245126694)
+本次[成功构建](https://github.com/tkx18845109280-web/STS2-JIT/actions/runs/46263970552)
 使用 Xcode 26.3 / iPhoneOS 26.2 SDK，构建代码提交为
-`765c884aeb49fa18e9d0eefa859608a204c23e78`。
+`589fa9aa443fc7bebe4198287a339d2cf13df79f`。
 Apple SDK 对启动界面、Steam 桥接、RuntimeHost 与 JIT 分配器的编译，
 完整 Mono 构建、应用链接、目标参数和依赖检查均已通过。
 下载后的 IPA 哈希、主程序及运行时框架的 ARM64 / iOS 26.0 信息也已再次核对。
+包内 SteamKit 初始化适配、安装错误诊断以及之前的调试器退出修复均已核对；
+从最终 IPA 提取的实际 SteamKit DLL 通过了 9 项离线回归检查。
 
-产物：`StS2-JIT-iOS26-iPhone17ProMax-arm64-unsigned.ipa`，137625351 字节。
+产物：`StS2-JIT-iOS26-iPhone17ProMax-arm64-unsigned.ipa`，137591931 字节。
 SHA-256：
 
 ```text
-753e74dfe530e825c49cf58faef0412109bda22444024c9475c6671737173318
+995925dae2fee295dcff1236926ca1726272b9e86d76f49e32123b355b16bc6d
 ```
 
 此结果证明编译与产物检查成功，尚不证明设备上的 JIT、Steam 登录/下载或 BaseLib
