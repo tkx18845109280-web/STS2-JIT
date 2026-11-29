@@ -4,10 +4,11 @@ This working tree integrates the game-free SteamKit2 launcher with an
 experimental iOS 26 JIT allocator and an iPhone deployment profile. The intended
 device is iPhone 17 Pro Max. **The unsigned Xcode build and artifact checks have
 passed; device JIT, Steam installation and BaseLib gameplay remain unverified.**
-The [successful iOS 26 build](https://github.com/tkx18845109280-web/STS2-JIT/actions/runs/46239819031)
-was produced from commit `ec188d3ff23c0c815b418375ae11b46b5763ed93`. Read the
+The [successful iOS 26 build](https://github.com/tkx18845109280-web/STS2-JIT/actions/runs/46245126694)
+was produced from commit `765c884aeb49fa18e9d0eefa859608a204c23e78`. Read the
 [iOS 26 target guide (中文)](docs/iphone17promax-ios26.md) for the exact build,
-JIT activation, BaseLib scope and verification status.
+JIT activation, BaseLib scope and verification status. This build includes
+bounded debugger-detach verification and early startup diagnostics.
 
 The IPA build needs public source and tools only. After sideloading, the setup
 screen acquires JIT, lets the player authorize Steam, and downloads the owned

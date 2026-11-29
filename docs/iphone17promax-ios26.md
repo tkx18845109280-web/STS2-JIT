@@ -8,18 +8,18 @@
 StikDebug 启动入口、iPhone 构建配置和安装完整性检查。
 
 **本次已通过完整 Xcode 构建并生成未签名 IPA；尚未进行 iPhone 真机测试。**
-本次[成功构建](https://github.com/tkx18845109280-web/STS2-JIT/actions/runs/46239819031)
+本次[成功构建](https://github.com/tkx18845109280-web/STS2-JIT/actions/runs/46245126694)
 使用 Xcode 26.3 / iPhoneOS 26.2 SDK，构建代码提交为
-`ec188d3ff23c0c815b418375ae11b46b5763ed93`。
+`765c884aeb49fa18e9d0eefa859608a204c23e78`。
 Apple SDK 对启动界面、Steam 桥接、RuntimeHost 与 JIT 分配器的编译，
 完整 Mono 构建、应用链接、目标参数和依赖检查均已通过。
 下载后的 IPA 哈希、主程序及运行时框架的 ARM64 / iOS 26.0 信息也已再次核对。
 
-产物：`StS2-JIT-iOS26-iPhone17ProMax-arm64-unsigned.ipa`，137624831 字节。
+产物：`StS2-JIT-iOS26-iPhone17ProMax-arm64-unsigned.ipa`，137625351 字节。
 SHA-256：
 
 ```text
-909008f05a020616b40889f7b39429df48230175b33e7f5b5912e2d06e4050f2
+753e74dfe530e825c49cf58faef0412109bda22444024c9475c6671737173318
 ```
 
 此结果证明编译与产物检查成功，尚不证明设备上的 JIT、Steam 登录/下载或 BaseLib
