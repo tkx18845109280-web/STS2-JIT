@@ -2,7 +2,6 @@
 #include <sys/sysctl.h>
 #include <sys/proc.h>
 #include <mach/mach.h>
-#include <mach/mach_vm.h>
 #include <libkern/OSCacheControl.h>
 #include <unistd.h>
 #include <atomic>
@@ -19,6 +18,14 @@
 #if !defined(__APPLE__) || !defined(__aarch64__)
 #error "The native JIT mapping backend requires Apple arm64; test MonoJitArena.h separately on other hosts."
 #endif
+
+// iPhoneOS exposes the vm_* interface; mach_vm.h is explicitly unsupported.
+// This backend is arm64-only, so these SDK types must hold every arena address
+// and length without narrowing when calling vm_region_64/vm_remap/vm_deallocate.
+static_assert(sizeof(vm_address_t) == sizeof(uintptr_t) && sizeof(vm_address_t) == 8,
+    "The iOS JIT backend requires 64-bit vm_address_t");
+static_assert(sizeof(vm_size_t) == sizeof(size_t) && sizeof(vm_size_t) == 8,
+    "The iOS JIT backend requires 64-bit vm_size_t");
 
 extern "C" int csops(pid_t, unsigned int, void *, size_t);
 
@@ -67,12 +74,12 @@ bool debugger_attached() {
 bool has_permissions(uintptr_t address, size_t size, vm_prot_t expected) {
     uintptr_t end = address + size;
     while (address < end) {
-        mach_vm_address_t region = address;
-        mach_vm_size_t length = 0;
+        vm_address_t region = (vm_address_t)address;
+        vm_size_t length = 0;
         vm_region_basic_info_data_64_t info = {};
         mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
         mach_port_t object = MACH_PORT_NULL;
-        kern_return_t result = mach_vm_region(mach_task_self(), &region, &length,
+        kern_return_t result = vm_region_64(mach_task_self(), &region, &length,
             VM_REGION_BASIC_INFO_64, (vm_region_info_t)&info, &count, &object);
         if (object != MACH_PORT_NULL) mach_port_deallocate(mach_task_self(), object);
         if (result != KERN_SUCCESS || region > address || !length ||
@@ -84,7 +91,7 @@ bool has_permissions(uintptr_t address, size_t size, vm_prot_t expected) {
 }
 
 void release_mapping(uintptr_t address, size_t size) {
-    if (address) mach_vm_deallocate(mach_task_self(), address, size);
+    if (address) vm_deallocate(mach_task_self(), (vm_address_t)address, (vm_size_t)size);
 }
 
 } // namespace
@@ -132,10 +139,10 @@ extern "C" int sts2_jit_prepare_arena(size_t bytes, int requires_script) {
         return fail("JIT preparation did not produce a complete read/execute mapping.", EACCES);
     }
 
-    mach_vm_address_t rw = 0;
+    vm_address_t rw = 0;
     vm_prot_t current = 0, maximum = 0;
-    kern_return_t remapped = mach_vm_remap(mach_task_self(), &rw, bytes, 0, VM_FLAGS_ANYWHERE,
-        mach_task_self(), rx, false, &current, &maximum, VM_INHERIT_NONE);
+    kern_return_t remapped = vm_remap(mach_task_self(), &rw, (vm_size_t)bytes, 0, VM_FLAGS_ANYWHERE,
+        mach_task_self(), (vm_address_t)rx, false, &current, &maximum, VM_INHERIT_NONE);
     if (remapped != KERN_SUCCESS) {
         release_mapping(rx, bytes);
         return fail("Could not create a shared writable alias of the prepared arena.", ENOMEM);

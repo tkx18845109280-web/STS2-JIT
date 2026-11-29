@@ -53,11 +53,18 @@ jobs:
           config["bundle_id"] = bundle
           Path("ios/config.local.json").write_text(json.dumps(config, indent=2) + "\n")
           PY
-      - name: Free disk space on ephemeral hosted Mac
+      - name: Compile iOS 26 native bridge objects and test startup policy
+        run: python3 scripts/ios/ci_native.py objects
+      - name: Ensure disk space on ephemeral hosted Mac
         shell: bash
         run: |
           set -euo pipefail
           df -h .
+          available_bytes="$(python3 -c 'import shutil; print(shutil.disk_usage(".").free)')"
+          if (( available_bytes >= 64 * 1024 * 1024 * 1024 )); then
+            echo "At least 64 GiB is already free; preserving installed Xcodes."
+            exit 0
+          fi
           # The reference build also frees extra Xcode installations: this
           # workflow compiles a patched .NET runtime and needs its disk space.
           # Keep the selected Xcode_26.3.app and any aliases to it untouched.
@@ -73,8 +80,6 @@ jobs:
             rm -rf "$ANDROID_HOME"
           fi
           df -h .
-      - name: Compile iOS 26 native bridge objects and test startup policy
-        run: python3 scripts/ios/ci_native.py objects
       - name: Bootstrap pinned public Godot, .NET and native dependencies
         run: python3 scripts/ios/bootstrap.py
       - name: Remove downloaded archives after verified installation
