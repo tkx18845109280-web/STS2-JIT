@@ -1,0 +1,114 @@
+# Public game-free IPA. No Steam installation, signing identity, Apple team, or
+# credentials in CI: Steam sign-in happens on the device, Apple-ID signing at sideload.
+name: Build iOS 26 iPhone unsigned SteamKit2 JIT IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["main", "feature/steamkit2-integration"]
+    paths:
+      - ".github/workflows/build-ipa.yml"
+      - "src/**"
+      - "ios/**"
+      - "scripts/ios/**"
+      - "tests/native/**"
+      - "global.json"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: unsigned-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unsigned-ipa:
+    runs-on: macos-26
+    timeout-minutes: 360
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      BUNDLE_ID: io.github.${{ github.repository_owner }}.sts2jit
+      STS2_BUILD_JOBS: "3"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.11'
+      - name: Verify Apple Silicon host and configure unsigned bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -s)" = Darwin
+          test "$(uname -m)" = arm64
+          xcodebuild -version
+          python3 - <<'PY'
+          import json, os, re
+          from pathlib import Path
+          bundle = re.sub(r"[^a-z0-9.-]", "", os.environ["BUNDLE_ID"].lower())
+          if not bundle.startswith("io.github.") or not bundle.endswith(".sts2jit"):
+              raise SystemExit("Unsafe generated bundle identifier")
+          config = json.loads(Path("ios/config.iphone17promax.example.json").read_text())
+          config["bundle_id"] = bundle
+          Path("ios/config.local.json").write_text(json.dumps(config, indent=2) + "\n")
+          PY
+      - name: Free disk space on ephemeral hosted Mac
+        shell: bash
+        run: |
+          set -euo pipefail
+          df -h .
+          # The reference build also frees extra Xcode installations: this
+          # workflow compiles a patched .NET runtime and needs its disk space.
+          # Keep the selected Xcode_26.3.app and any aliases to it untouched.
+          selected_xcode="$(cd "$DEVELOPER_DIR/../.." && pwd -P)"
+          for unused in /Applications/Xcode_*.app; do
+            if [[ -d "$unused" && ! -L "$unused" ]]; then
+              if [[ "$(cd "$unused" && pwd -P)" != "$selected_xcode" ]]; then
+                sudo rm -rf "$unused"
+              fi
+            fi
+          done
+          if [[ -n "${ANDROID_HOME:-}" && -d "$ANDROID_HOME" ]]; then
+            rm -rf "$ANDROID_HOME"
+          fi
+          df -h .
+      - name: Compile iOS 26 native bridge objects and test startup policy
+        run: python3 scripts/ios/ci_native.py objects
+      - name: Bootstrap pinned public Godot, .NET and native dependencies
+        run: python3 scripts/ios/bootstrap.py
+      - name: Remove downloaded archives after verified installation
+        shell: bash
+        run: |
+          rm -f .cache/downloads/dotnet9.tar.gz .cache/downloads/godot-mono.zip \
+            .cache/downloads/godot-templates.tpz .cache/downloads/fmod-addons.zip
+          df -h .
+      - name: Compile patched Mono JIT with writable code aliases
+        run: python3 scripts/ios/build.py runtime
+      - name: Export game-free Godot shell and compile unsigned iOS launcher
+        run: python3 scripts/ios/build.py build-shell
+      - name: Verify iPhone target, linked JIT exports, and game-free dependency closure
+        run: python3 scripts/ios/ci_native.py app
+      - name: Package unsigned IPA and checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/ios/package_ipa.py \
+            --app .cache/xcode-jit/Build/Products/Release-iphoneos/StS2.app \
+            --output dist/StS2-JIT-iOS26-iPhone17ProMax-arm64-unsigned.ipa \
+            --bundle-id "$(python3 -c 'import json;print(json.load(open("ios/config.local.json"))["bundle_id"])')" \
+            --unsigned
+          python3 scripts/ios/scan_unsigned_ipa.py --ipa dist/StS2-JIT-iOS26-iPhone17ProMax-arm64-unsigned.ipa
+          (cd dist && shasum -a 256 -c StS2-JIT-iOS26-iPhone17ProMax-arm64-unsigned.ipa.sha256)
+          cp .cache/native-ios26/build-target.json dist/StS2-JIT-iOS26-iPhone17ProMax-arm64-unsigned.build.json
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: StS2-JIT-iOS26-iPhone17ProMax-arm64-unsigned
+          path: |
+            dist/StS2-JIT-iOS26-iPhone17ProMax-arm64-unsigned.ipa
+            dist/StS2-JIT-iOS26-iPhone17ProMax-arm64-unsigned.ipa.sha256
+            dist/StS2-JIT-iOS26-iPhone17ProMax-arm64-unsigned.build.json
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0

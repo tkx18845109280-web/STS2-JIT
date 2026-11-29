@@ -1,0 +1,152 @@
+# iOS 26 / iPhone 17 Pro Max：Steam 下载与 JIT 集成
+
+## 当前状态
+
+这是面向 iPhone 的实验性源码集成。它基于
+[`kollier-p/StS2-Launcher-iOS`](https://github.com/kollier-p/StS2-Launcher-iOS/tree/feature/steamkit2-integration)
+的 `8123c7f860f7c49c908f03974b66af1e459dcc5a`，合入 iOS 26 JIT 内存管理、
+StikDebug 启动入口、iPhone 构建配置和安装完整性检查。
+
+**本次集成尚未执行 Xcode 编译、生成目标 IPA 或进行 iPhone 真机测试。**
+上游同一基础提交有一条
+[成功的未签名 IPA 构建记录](https://github.com/kollier-p/StS2-Launcher-iOS/actions/runs/45306786193)，
+但那是合入本次 iOS 26 改动之前的版本，不能作为本次构建或 BaseLib 运行成功的证据。
+
+目标配置是最低 iOS 26.0、ARM64、`device_family: [1]`、未签名构建。
+设备类别 `[1]` 表示 iPhone，并不把安装限制到 iPhone 17 Pro Max 这一个型号，
+也不证明该机型的触摸、布局、性能和热量表现。
+
+## 游戏文件从哪里来
+
+构建 IPA 时不需要上传 `SlayTheSpire2.app`、PCK 或游戏 DLL。
+`build-shell` 生成启动器，在手机上通过 SteamKit2 获取用户有权下载的游戏。
+公开构建包含引擎、Mono JIT、Steam 登录与下载器、必要扩展和公共依赖。
+编译用的 `STS2GameStub` 只提供 API 声明，打包前会移除，不能运行或代替游戏。
+
+首次使用时，流程如下：
+
+1. 启动 app，完成 JIT 准备和原生执行检查。
+2. 在启动界面发起 Steam 登录，按照二维码提示在 Steam 中授权。
+3. 下载器检查 app `2868840` 的访问资格，取得 public 分支的 macOS ARM64
+   depot `2868842`，下载并校验游戏资源和程序集。
+4. 对游戏包的副本做 iOS 准备，适配已知版本的 Harmony，记录安装文件的哈希。
+5. 最后发布 `Documents/StS2.ready.json`，界面提示完整关闭并重新打开 app。
+6. 新进程重新启用 JIT，校验安装后加载游戏；模组走原版游戏加载器。
+
+下载阶段与游戏阶段之间必须重启进程。这避免已经启动的 Steam bootstrap Mono
+实例直接混入另一套游戏程序集。即使下载过程中 ready marker 已出现，启动器也
+不会在同一进程直接进入 Godot。
+
+Steam 凭据保存在设备 Keychain，不能放进源码、构建日志或 GitHub secrets。
+下载需要有权限的 Steam 账号。当前下载器获取 public 最新 manifest；它没有把
+远端版本固定到上游曾验证的游戏 0.111.0，因此仍需检查当前版本兼容性。
+未知 Harmony 输入会被拒绝，不应通过删除哈希校验强行放行。
+
+## 编译未签名 IPA
+
+构建机需要 Apple Silicon Mac、完整 Xcode、Python 3.11+、CMake 和 Ninja。
+使用 [GitHub Actions 工作流](../.github/workflows/build-ipa.yml) 时，工作流负责
+生成目标配置、准备公开依赖、编译原生代码和 Mono、导出 game-free app、检查内容
+并封装 IPA。它不需要 Steam 账号、个人 Apple 开发团队或签名证书。
+
+在具备上述工具的本地 Mac 上，从仓库根目录执行：
+
+```sh
+cp ios/config.iphone17promax.example.json ios/config.local.json
+python3 scripts/ios/bootstrap.py
+python3 scripts/ios/build.py runtime
+python3 scripts/ios/build.py build-shell
+python3 scripts/ios/scan_unsigned_ipa.py --app .cache/xcode-jit/Build/Products/Release-iphoneos/StS2.app
+python3 scripts/ios/package_ipa.py --app .cache/xcode-jit/Build/Products/Release-iphoneos/StS2.app --output dist/StS2-JIT-iOS26-unsigned.ipa --unsigned
+python3 scripts/ios/scan_unsigned_ipa.py --ipa dist/StS2-JIT-iOS26-unsigned.ipa
+```
+
+构建前在 `config.local.json` 中设定自己长期使用的 `bundle_id`。
+Godot 项目导出要求团队字段非空，因此未签名路径在内部使用占位值 `0000000000`；
+它不是开发团队凭据，最终 Xcode 构建关闭签名。无需执行旧流程的 `prepare`、
+`content` 或 `install --content` 来准备这个 game-free IPA。
+
+未签名 IPA 需要用自己的 Apple ID/开发签名重新签名安装。主 app 和嵌套框架均需
+正确处理；主进程签名需要允许调试，即 `get-task-allow=true`。保持相同 bundle ID
+进行升级，才能保留对应的游戏安装和存档容器。
+
+## 你的 LocalDevVPN 如何使用
+
+本次接入外部 **StikDebug**：LocalDevVPN 提供本地连接，StikDebug 负责调试握手，
+启动器自身实现与协议匹配的 JIT 内存管理。设备还需要 StikDebug 和有效的配对文件，
+详见 [StikDebug 官方使用说明](https://github.com/StikDebug/StikDebug/blob/main/README.md)。
+配对文件保留在设备上。
+
+完成构建与签名后，按以下顺序验证：
+
+1. 开启 LocalDevVPN，确认 StikDebug 配对有效。
+2. 打开 StS2 JIT，在启动界面点 **Open StikDebug to enable JIT**。
+3. 启动器传入实际 bundle ID 和 PID，并在检测到 TXM 时请求固定的 `universal.js`。
+4. 等待内存准备、调试器退出、原生执行检查，然后返回启动器继续 Steam 下载或游戏。
+5. 首次下载完成后按界面要求重启；以后每次进程被关闭或系统终止，都需重新启用 JIT。
+
+普通签名、安装成功和 `CS_DEBUGGED` 标志都不单独表示 iOS 26 JIT 可用。
+门禁还检查当前调试连接和实际代码执行。`build.py launch` 在 iOS 26 配置下只打开
+启动界面，不使用旧式 LLDB attach/detach 替代 universal 内存准备协议。
+
+## BaseLib 与模组
+
+此集成继续使用 Mono 9.0.20 JIT、Reflection.Emit、Harmony 动态补丁以及
+`Documents/mods` 扫描路径，没有改为 NativeAOT。BaseLib 不被预编入 IPA；关闭 app 后，
+将匹配游戏版本的 BaseLib 和依赖模组目录放到 **文件 → StS2 JIT → mods**，
+保留 manifest、DLL、PCK、依赖关系和原文件名。
+
+上游[模组测试记录](mods.md#device-results)的组合为 M4 iPad Pro / iPadOS 18.1、
+游戏 0.111.0、BaseLib 3.4.7。该记录报告 282 个 BaseLib 补丁成功、0 个失败，
+但没有覆盖本次 game-free 构建、iOS 26 或 iPhone 17 Pro Max。
+
+game-free 构建使用 Lite 移动补丁，保留平台识别及基础音频等钩子；完整移动 UI、
+额外触摸交互、布局调整、Cloud/LAN 面板等仍属于旧 Mac-prepared 完整路径。
+它不是旧版所有移动功能的等价替代。基础触摸和实际小屏布局仍需真机确认。
+
+已知的 Harmony 适配输入是 2.4.2.0，SHA-256 为：
+
+```text
+ef1898322c9f5c86dc1b0758b272a9c440823b4a41ca9a0b82a3aa6b3d206387
+```
+
+游戏 public 更新后，Harmony 可能变化；即使 Harmony 哈希不变，游戏 API 变化仍
+可能影响 BaseLib 或移动补丁。保留并检查 `release_info.json` 及实际加载日志，
+不能用旧版冒烟结果推断任意新版兼容。
+
+## JIT 实现与剩余验证
+
+实现参考 [StikJIT 官方协议](https://github.com/StikDebug/StikJIT/blob/main/INTEGRATION.md)。
+在脚本仍连接时一次准备默认 256 MiB 执行内存，建立共享 backing 的 RX/RW 两个映射，
+然后请求退出调试连接。后续 Mono 申请和回收代码页都在这块已准备的区域内完成，
+容量耗尽会失败；不会偷偷增加未准备的执行页。
+
+启动探针从同一内存池执行返回 42 的代码，经可写别名修改后再检查返回 43。
+只有内存准备、调试器退出和探针完成后，Steam bootstrap 或游戏才会初始化 Mono。
+游戏的 Harmony 代码修改也经同一可写别名及缓存同步路径。
+
+便携测试能验证页分配、边界检查、并发及启动策略，不能验证 iOS Mach 映射、
+StikDebug 握手或 ARM64 原生执行。256 MiB 容量与准备耗时需要实测；准备阶段受 iOS
+后台运行时间限制。若在状态检查和断点之间断开调试器，或设备拒绝原生代码执行，
+系统仍可能终止进程。这些实际故障无法由 Linux 源码测试排除。
+
+完成“支持 BaseLib”的真机验收至少需要：
+
+- 首次 Steam 登录、完整下载、校验、重启后成功进入游戏。
+- iOS 26 上 JIT 探针成功，BaseLib 初始化和 Harmony 补丁日志正常。
+- 一个依赖 BaseLib 的内容模组进入战斗，保存后可以恢复。
+- 强制结束进程后重新启用 JIT，模组存档仍能加载。
+- 横屏触摸、拖牌、安全区域和后台恢复可用。
+
+日志位于 app 的 Documents 中；分享日志前移除账号、配对和个人路径信息。
+源码检查或上游旧构建成功都不能代替这些验收。
+
+## 来源与许可
+
+- [SteamKit2 分支及固定提交](https://github.com/kollier-p/StS2-Launcher-iOS/tree/8123c7f860f7c49c908f03974b66af1e459dcc5a)
+- [原始 Mono JIT 移植](https://github.com/TheUnknownThing/StS2-Launcher-iOS)
+- [StikJIT 集成协议](https://github.com/StikDebug/StikJIT/blob/main/INTEGRATION.md)
+- [Steam 下载流程](steam-game-downloads.md)
+- [第三方许可](../THIRD_PARTY_LICENSES.md)
+
+源码保留上游版权与来源。游戏内容在设备上经 Steam 授权下载，不进入 Git 或公开 IPA。

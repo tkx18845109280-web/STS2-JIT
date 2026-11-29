@@ -1,0 +1,62 @@
+name: Source checks
+
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: source-${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  source-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Check repository contents and documentation links
+        run: python3 scripts/check_repository.py
+      - name: Test JIT build tooling, backups, content and reports
+        run: python3 -m unittest discover -s scripts/ios -p 'test_*.py'
+      - name: Protect JIT mod-patching backend during launcher migration
+        run: python3 -m unittest discover -s tests/ios -p 'test_jit_*.py'
+      - name: Test portable JIT arena, startup policy and install manifest contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .cache/native-tests
+          for source in tests/native/MonoJitArenaTests.cpp tests/native/jit_gate_policy.cpp tests/native/install_manifest_values.cpp; do
+            binary=".cache/native-tests/$(basename "$source" .cpp)"
+            c++ -std=c++17 -O2 -pthread -Iios/jit "$source" -o "$binary"
+            "$binary"
+          done
+      - name: Test unsigned IPA archive packaging
+        run: python3 -m unittest discover -s scripts/ios -p 'test_package_ipa.py'
+      - name: Test frame accounting
+        run: dotnet run --project tests/ios/FrameWindowTests.csproj -c Release
+      - name: Test cloud integrity and save isolation
+        run: dotnet run --project tests/cloud/CloudTests.csproj -c Release
+      - name: Check LAN addresses offline
+        run: dotnet run --project tests/features/FeatureTests.csproj -c Release
+      - name: Build SteamKit2 game downloader without game assets
+        run: dotnet build src/STS2SteamDownloads/STS2SteamDownloads.csproj -c Release
+      - name: Build independent first-launch SteamKit2 bootstrap
+        run: dotnet build src/STS2SteamBootstrap/STS2SteamBootstrap.csproj -c Release
+      - name: Test SteamKit2 downloader without contacting Steam
+        run: dotnet run --project tests/steam-downloader/SteamDownloaderTests.csproj -c Release
+      - name: Build JIT game hooks against nonshipping game API stubs
+        run: dotnet build src/STS2Jit/STS2Jit.csproj -c Release -p:UseGameStub=true
+      - name: Build JIT dependency adapters
+        run: dotnet build src/STS2JitPrepare -c Release
+      - name: Build JIT support library
+        run: dotnet build src/STS2JitSupport -c Release

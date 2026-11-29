@@ -1,0 +1,7 @@
+{
+  "bundle_id": "dev.local.sts2jit.iphone",
+  "unsigned": true,
+  "min_ios_version": "26.0",
+  "device_family": [1],
+  "profile": false
+}

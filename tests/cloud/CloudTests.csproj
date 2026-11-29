@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net9.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../src/STS2MobileIos/Steam/SteamCloudClient.cs" Link="SteamCloudClient.cs" />
+    <Compile Include="../../src/STS2MobileIos/Steam/CloudSavePolicy.cs" Link="CloudSavePolicy.cs" />
+    <Compile Include="../../src/STS2MobileIos/Steam/SteamWire.cs" Link="SteamWire.cs" />
+    <Compile Include="../../src/STS2MobileIos/Steam/SteamCmConnection.cs" Link="SteamCmConnection.cs" />
+    <Compile Include="../../src/STS2MobileIos/Steam/CloudProfileImport.cs" Link="CloudProfileImport.cs" />
+    <Compile Include="../../src/STS2MobileIos/Steam/CloudBrowser.cs" Link="CloudBrowser.cs" />
+    <Compile Include="../../src/STS2MobileIos/Steam/ProgressImportWarnings.cs" Link="ProgressImportWarnings.cs" />
+  </ItemGroup>
+</Project>
