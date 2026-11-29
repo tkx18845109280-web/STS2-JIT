@@ -7,10 +7,27 @@
 的 `8123c7f860f7c49c908f03974b66af1e459dcc5a`，合入 iOS 26 JIT 内存管理、
 StikDebug 启动入口、iPhone 构建配置和安装完整性检查。
 
-**本次集成尚未执行 Xcode 编译、生成目标 IPA 或进行 iPhone 真机测试。**
-上游同一基础提交有一条
+**本次已通过完整 Xcode 构建并生成未签名 IPA；尚未进行 iPhone 真机测试。**
+本次[成功构建](https://github.com/tkx18845109280-web/STS2-JIT/actions/runs/46239819031)
+使用 Xcode 26.3 / iPhoneOS 26.2 SDK，构建代码提交为
+`ec188d3ff23c0c815b418375ae11b46b5763ed93`。
+Apple SDK 对启动界面、Steam 桥接、RuntimeHost 与 JIT 分配器的编译，
+完整 Mono 构建、应用链接、目标参数和依赖检查均已通过。
+下载后的 IPA 哈希、主程序及运行时框架的 ARM64 / iOS 26.0 信息也已再次核对。
+
+产物：`StS2-JIT-iOS26-iPhone17ProMax-arm64-unsigned.ipa`，137624831 字节。
+SHA-256：
+
+```text
+909008f05a020616b40889f7b39429df48230175b33e7f5b5912e2d06e4050f2
+```
+
+此结果证明编译与产物检查成功，尚不证明设备上的 JIT、Steam 登录/下载或 BaseLib
+游戏流程通过。未签名 IPA 需要个人签名后才能安装。
+
+上游同一基础提交另有一条
 [成功的未签名 IPA 构建记录](https://github.com/kollier-p/StS2-Launcher-iOS/actions/runs/45306786193)，
-但那是合入本次 iOS 26 改动之前的版本，不能作为本次构建或 BaseLib 运行成功的证据。
+那是合入本次 iOS 26 改动之前的版本。BaseLib 运行情况仍以目标真机验收为准。
 
 目标配置是最低 iOS 26.0、ARM64、`device_family: [1]`、未签名构建。
 设备类别 `[1]` 表示 iPhone，并不把安装限制到 iPhone 17 Pro Max 这一个型号，

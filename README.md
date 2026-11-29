@@ -2,8 +2,10 @@
 
 This working tree integrates the game-free SteamKit2 launcher with an
 experimental iOS 26 JIT allocator and an iPhone deployment profile. The intended
-device is iPhone 17 Pro Max. **This integrated version has not yet been compiled
-with Xcode or validated on that device.** Read the
+device is iPhone 17 Pro Max. **The unsigned Xcode build and artifact checks have
+passed; device JIT, Steam installation and BaseLib gameplay remain unverified.**
+The [successful iOS 26 build](https://github.com/tkx18845109280-web/STS2-JIT/actions/runs/46239819031)
+was produced from commit `ec188d3ff23c0c815b418375ae11b46b5763ed93`. Read the
 [iOS 26 target guide (中文)](docs/iphone17promax-ios26.md) for the exact build,
 JIT activation, BaseLib scope and verification status.
 
@@ -44,7 +46,7 @@ files. The game-free path downloads content after installation.
 | Steam Cloud | QR login, downloads and vanilla import exercised on iPad; modded import has source tests, device validation pending; [guide](docs/steam-cloud.md) |
 | LAN multiplayer | Host/join, resume and Bonjour implemented; offline checks only; [guide](docs/multiplayer.md) |
 | On-device game-file download | **Experimental** SteamKit2 first-launch login, checked depot download, PCK preparation and JIT handoff implemented in source; complete real-device boot unverified; [guide](docs/steam-game-downloads.md) |
-| iPhone | Experimental iOS 26 target configured; native build and device validation pending |
+| iPhone | Unsigned iOS 26 ARM64 build passed; device validation pending |
 | Simulator and App Store distribution | Not provided |
 
 ## Original Mac-prepared build and play
@@ -84,7 +86,7 @@ The Mac launch command enables JIT by attaching and detaching LLDB. A compatible
 external JIT tool can also activate the running app; see [JIT activation](docs/jit.md).
 A complete bootstrap on another clean Mac still needs independent validation.
 
-On the `feature/steamkit2-integration` branch, there is now an **experimental
+This branch includes an **experimental
 game-free unsigned build** that starts its SteamKit2 login and downloader from
 the native iOS setup screen, before Godot is launched. It downloads your owned
 macOS ARM64 depot, prepares an iOS game PCK, and on the following launch tries
