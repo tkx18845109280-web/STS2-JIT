@@ -8,23 +8,24 @@
 StikDebug 启动入口、iPhone 构建配置和安装完整性检查。
 
 **本次已通过完整 Xcode 构建并生成未签名 IPA；尚未进行 iPhone 真机测试。**
-本次[成功构建](https://github.com/tkx18845109280-web/STS2-JIT/actions/runs/46267685908)
+本次[成功构建](https://github.com/tkx18845109280-web/STS2-JIT/actions/runs/46278980054)
 使用 Xcode 26.3 / iPhoneOS 26.2 SDK，构建代码提交为
-`a5e9fdab177db4627f0c886c7fdf0252e1487889`。
+`22cb3f177a272826732257210af89b3faa003fd7`。
 Apple SDK 对启动界面、Steam 桥接、RuntimeHost 与 JIT 分配器的编译，
 完整 Mono 构建、应用链接、目标参数和依赖检查均已通过。
 下载后的 IPA 哈希、主程序及运行时框架的 ARM64 / iOS 26.0 信息也已再次核对。
-包内 SteamKit 初始化适配、最多三个不同服务器的连接重试、传输错误诊断、
-Steam 阶段界面提示以及之前的调试器退出修复均已核对；
+包内 SteamKit 初始化适配、连接重试、内容服务器 HTTPS 选择与全局目录回退、
+v3 错误诊断以及之前的调试器退出修复均已核对；
 从最终 IPA 提取的实际 SteamKit DLL 通过了 9 项离线回归检查。
-本次[源码检查](https://github.com/tkx18845109280-web/STS2-JIT/actions/runs/46267685966)
-也已通过，涵盖连接重试、回调隔离、实际 HTTP 请求取消和安全错误诊断。
+本次[源码检查](https://github.com/tkx18845109280-web/STS2-JIT/actions/runs/46278980083)
+也已通过，包括 18 组内容服务器检查与 18 组诊断检查，以及既有连接重试、
+回调隔离、实际 HTTP 请求取消、文件校验和断点续传检查。
 
-产物：`StS2-JIT-iOS26-iPhone17ProMax-arm64-unsigned.ipa`，137614267 字节。
+产物：`StS2-JIT-iOS26-iPhone17ProMax-arm64-unsigned.ipa`，137627579 字节。
 SHA-256：
 
 ```text
-7818cc6f942bff3df39777d65e01630ef07ccc137b240c62d04d7b7baaebdfc4
+49c96c9fa5f4cc1b83d579fc2d736de5fdbfdba7526b4eca2a848151b1385f67
 ```
 
 此结果证明编译与产物检查成功，尚不证明设备上的 JIT、Steam 登录/下载或 BaseLib
