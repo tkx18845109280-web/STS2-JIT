@@ -104,6 +104,7 @@ static class Checks
             await SteamConnectionRetryChecks.RunAsync();
             await SteamSignedConnectionChecks.RunAsync();
             await SteamTransportChecks.RunAsync();
+            await SteamContentServerChecks.RunAsync();
             SetupDiagnosticsChecks.Run();
             Console.WriteLine("Steam downloader checks passed: hashes, resume, corruption, cancellation and CDN policy.");
         }

@@ -7,11 +7,10 @@ namespace STS2MobileIos.Steam.Downloads.Depot;
 
 /// <summary>
 /// One depot manifest and its chunks from Steam's content servers, for the signed-in owner. Every request goes through the
-/// connection's <see cref="SteamOnlyHandler"/>, so <c>NETWORK.md</c> holds: a server the policy would refuse is never tried.
+/// connection's <see cref="SteamOnlyHandler"/>: a server the policy would refuse is never tried.
 /// </summary>
 public sealed class SteamDepot : IDepotChunkSource, IDisposable
 {
-    private const int MaxServers = 8;
     private readonly Client _cdn;
     private readonly uint _depotId;
     private readonly byte[] _key;
@@ -35,10 +34,7 @@ public sealed class SteamDepot : IDepotChunkSource, IDisposable
         {
             var keyResult = await connection.Apps.GetDepotDecryptionKey(depotId, appId).ToTask().WaitAsync(cancellationToken).ConfigureAwait(false);
             if (keyResult.Result != EResult.OK) throw new UnauthorizedAccessException("Steam refused the game's depot key: " + keyResult.Result);
-            var content = connection.Content;
-            var servers = (await content.GetServersForSteamPipe().WaitAsync(cancellationToken).ConfigureAwait(false))
-                .Where(server => IsUsable(server, appId)).OrderBy(server => server.WeightedLoad).Take(MaxServers).ToList();
-            if (servers.Count == 0) throw new InvalidOperationException("Steam offered no content server this app may use.");
+            var servers = await SteamContentServers.LoadAsync(connection, appId, cancellationToken).ConfigureAwait(false);
             ulong code = await connection.Content.GetManifestRequestCode(depotId, appId, manifestId, branch).WaitAsync(cancellationToken).ConfigureAwait(false);
             if (code == 0) throw new UnauthorizedAccessException("Steam refused the game's file list.");
             var cdn = new Client(connection.Client);
@@ -54,7 +50,7 @@ public sealed class SteamDepot : IDepotChunkSource, IDisposable
             }
         }, cancellationToken);
 
-    private static async Task<DepotManifest> DownloadManifestAsync(Client cdn, uint depotId, ulong manifestId, ulong code, List<Server> servers, byte[] key, CancellationToken cancellationToken)
+    private static async Task<DepotManifest> DownloadManifestAsync(Client cdn, uint depotId, ulong manifestId, ulong code, IReadOnlyList<Server> servers, byte[] key, CancellationToken cancellationToken)
     {
         for (int index = 0; ; index++)
         {
@@ -77,7 +73,8 @@ public sealed class SteamDepot : IDepotChunkSource, IDisposable
 
     /// <summary>A server Steam offers for this app that the network policy allows, reached directly.</summary>
     public static bool IsUsable(Server server, uint appId) =>
-        IsUsable(server.Protocol == Server.ConnectionProtocol.HTTPS, server.Host, server.Port, server.UseAsProxy, server.SteamChinaOnly, server.AllowedAppIds, appId);
+        IsUsable(server.Protocol == Server.ConnectionProtocol.HTTPS, server.Host, server.Port, server.UseAsProxy, server.SteamChinaOnly, server.AllowedAppIds, appId)
+        && SteamNetworkPolicy.IsAllowedHost(server.VHost);
 
     public static bool IsUsable(bool https, string? host, int port, bool proxy, bool chinaOnly, uint[]? allowedApps, uint appId) =>
         https && port == 443 && !proxy && !chinaOnly && SteamNetworkPolicy.IsAllowedHost(host)

@@ -5,6 +5,7 @@ using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Reflection;
 using System.Text;
+using STS2MobileIos.Steam.Downloads.Depot;
 
 namespace STS2SteamBootstrap;
 
@@ -52,7 +53,7 @@ internal static class SetupDiagnostics
         string type = MetadataName(error.GetType().FullName);
         string? relevantMethod = null;
         var networkCodes = new Dictionary<string, string>(StringComparer.Ordinal);
-        var report = new StringBuilder("setup-diagnostics-v2\n");
+        var report = new StringBuilder("setup-diagnostics-v3\n");
         report.Append("stage=").Append(identifier).Append('\n');
         report.Append("original-type=").Append(type).Append('\n');
 
@@ -77,6 +78,11 @@ internal static class SetupDiagnostics
                     // inner/attempt code for the short UI; the log has all.
                     networkCodes[code.Key] = code.Value;
                 }
+                if (current.Error is SteamContentServerException directoryFailure)
+                    report.AppendFormat(CultureInfo.InvariantCulture,
+                        "  content-directory route={0} failure={1} result={2} received={3} https={4} allowed-hosts={5} eligible={6}\n",
+                        EnumCode(directoryFailure.Route), EnumCode(directoryFailure.Failure), EnumCode(directoryFailure.Result),
+                        directoryFailure.Received, directoryFailure.Https, directoryFailure.AllowedHosts, directoryFailure.Eligible);
                 var methods = SafeMethods(current.Error);
                 foreach (string method in methods) report.Append("  at ").Append(method).Append('\n');
                 if (methods.Count == 0) report.Append("  method-unavailable\n");
@@ -119,6 +125,9 @@ internal static class SetupDiagnostics
             (relevantMethod is null ? "Method: unavailable" : "Method: " + relevantMethod) + "\n" +
             (networkCodes.Count == 0 ? "" : "Network: " +
                 string.Join("; ", networkCodes.Select(code => code.Key + "=" + code.Value)) + "\n") +
+            (error is SteamContentServerException primaryDirectory ? string.Format(CultureInfo.InvariantCulture,
+                "Content directory: {0}; {1}; result={2}; received={3}, eligible={4}\n",
+                EnumCode(primaryDirectory.Route), EnumCode(primaryDirectory.Failure), EnumCode(primaryDirectory.Result), primaryDirectory.Received, primaryDirectory.Eligible) : "") +
             (written ? "Details saved to " + LogFileName + "." : "Could not save the diagnostic log.");
         return new SetupDiagnosticResult(details, written);
     }

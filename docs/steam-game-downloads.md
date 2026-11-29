@@ -103,6 +103,13 @@ when updating to preserve installed game, saves and Keychain data.
 
 ## Safety and testing
 
+- Content-server discovery reads the original Steam response so both explicitly advertised
+  optional and mandatory HTTPS nodes remain usable. It checks `EResult`, validates the actual
+  VHost as well as Host, and preserves proxy, region and app restrictions before selecting
+  distinct HTTPS/443 endpoints. A failed or ineligible regional session directory can fall
+  back once to Steam's public global HTTPS directory, with a separate 15-second deadline
+  per request. Cancellation stops discovery. Typed failures retain both attempts and safe
+  result/count metadata; no signed URL or account token is included in diagnostics.
 - Steam game bytes and credentials are never checked into this source tree
   or included in the unsigned IPA.
 - The launcher checks Steam ownership before requesting depot content.

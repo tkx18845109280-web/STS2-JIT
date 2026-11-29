@@ -6,6 +6,7 @@ using System.Net.WebSockets;
 using System.Runtime.CompilerServices;
 using SteamKit2;
 using STS2MobileIos.Steam.Downloads.Connection;
+using STS2MobileIos.Steam.Downloads.Depot;
 using STS2SteamBootstrap;
 
 internal static class SetupDiagnosticsChecks
@@ -201,6 +202,63 @@ internal static class SetupDiagnosticsChecks
             ++checks;
 
             checks += CheckFailureDescriptions(attempts, http, webSocket, socket);
+
+            var sessionSelection = new SteamContentServerSelection([], 5, 3, 2, 0);
+            var sessionFailure = new SteamContentServerException(SteamContentDirectoryRoute.SteamSession,
+                SteamContentServerFailure.NoEligibleServers, EResult.OK, sessionSelection);
+            sessionFailure.Data[SignedUrl] = Secret;
+            var globalFailure = new SteamContentServerException(SteamContentDirectoryRoute.GlobalHttps,
+                SteamContentServerFailure.DirectoryRejected, EResult.AccessDenied,
+                new SteamContentServerSelection([], 0, 0, 0, 0));
+            var contentFailure = new SteamContentServerException(globalFailure.Route, globalFailure.Failure,
+                globalFailure.Result, new SteamContentServerSelection([], 0, 0, 0, 0),
+                new AggregateException(SignedUrl, sessionFailure, globalFailure));
+            var contentDetails = SetupDiagnostics.Record(contentFailure, SetupStage.Download, directory);
+            report = File.ReadAllText(file);
+            Require(contentDetails.LogWritten && report.StartsWith("setup-diagnostics-v3\n", StringComparison.Ordinal),
+                "Content directory diagnostics did not use the new format");
+            Require(report.Contains("route=SteamSession(", StringComparison.Ordinal) &&
+                report.Contains("route=GlobalHttps(", StringComparison.Ordinal), "One directory route was lost");
+            Require(report.Contains("failure=NoEligibleServers(", StringComparison.Ordinal) &&
+                report.Contains("failure=DirectoryRejected(", StringComparison.Ordinal), "Directory failure categories were lost");
+            Require(report.Contains("result=AccessDenied(15)", StringComparison.Ordinal) &&
+                report.Contains("received=5 https=3 allowed-hosts=2 eligible=0", StringComparison.Ordinal),
+                "Safe content-server result/counts missing");
+            Require(contentDetails.UserDetails.Contains("Content directory: GlobalHttps(", StringComparison.Ordinal) &&
+                !contentDetails.UserDetails.Contains("Content directory: SteamSession(", StringComparison.Ordinal),
+                "UI replaced the final route with an earlier directory failure");
+            Require(contentDetails.UserDetails.Length < 1000, "Directory diagnostics overflowed the compact UI");
+            RequireNoSecrets(report);
+            RequireNoSecrets(contentDetails.UserDetails);
+            Require(SetupFailureDescription.Describe(contentFailure, SetupStage.Download) ==
+                "Steam rejected the content-server directory request.", "Directory rejection lost its specific description");
+            Require(SetupFailureDescription.Describe(sessionFailure, SetupStage.Download).Contains("permitted HTTPS", StringComparison.Ordinal),
+                "An entirely filtered server list was described as a generic setup failure");
+            var emptyDirectory = new SteamContentServerException(SteamContentDirectoryRoute.GlobalHttps,
+                SteamContentServerFailure.NoEligibleServers, EResult.OK, new SteamContentServerSelection([], 0, 0, 0, 0));
+            Require(SetupFailureDescription.Describe(emptyDirectory, SetupStage.Download).Contains("did not provide any", StringComparison.Ordinal),
+                "Empty and entirely filtered directory results were conflated");
+            ++checks;
+
+            var finalTransport = new SteamConnectionException("Fixed final network error.",
+                new AggregateException(Secret, sessionFailure, http));
+            var transportDetails = SetupDiagnostics.Record(finalTransport, SetupStage.Download, directory);
+            report = File.ReadAllText(file);
+            Require(report.Contains("content-directory route=SteamSession(", StringComparison.Ordinal) &&
+                report.Contains("HttpRequestError=ConnectionError(", StringComparison.Ordinal), "Mixed directory/transport causes were not retained");
+            Require(!transportDetails.UserDetails.Contains("Content directory:", StringComparison.Ordinal) &&
+                transportDetails.UserDetails.Contains("Network:", StringComparison.Ordinal), "Earlier directory failure displaced the final network cause");
+            Require(SetupFailureDescription.Describe(finalTransport, SetupStage.Download).Contains("connection failed", StringComparison.Ordinal),
+                "The final network failure was incorrectly classified as a directory rejection");
+            RequireNoSecrets(report);
+            RequireNoSecrets(transportDetails.UserDetails);
+            ++checks;
+
+            var contentUnsaved = SetupDiagnostics.Record(contentFailure, SetupStage.Download, blocker);
+            Require(!contentUnsaved.LogWritten && contentUnsaved.UserDetails.Contains("Content directory:", StringComparison.Ordinal) &&
+                !contentUnsaved.UserDetails.Contains("Details saved", StringComparison.Ordinal), "Write failure hid or misreported directory diagnostics");
+            RequireNoSecrets(contentUnsaved.UserDetails);
+            ++checks;
 
             Console.WriteLine($"Setup diagnostics checks passed: {checks} groups (safe stacks/network codes, classification, no secrets, write failure and bounds).");
         }

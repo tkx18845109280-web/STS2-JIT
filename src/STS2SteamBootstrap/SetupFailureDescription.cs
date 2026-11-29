@@ -2,6 +2,7 @@ using System.Net.Http;
 using System.Net.Sockets;
 using System.Net.WebSockets;
 using STS2MobileIos.Steam.Downloads.Connection;
+using STS2MobileIos.Steam.Downloads.Depot;
 
 namespace STS2SteamBootstrap;
 
@@ -21,6 +22,16 @@ internal static class SetupFailureDescription
             return "The downloaded game files could not be prepared for this launcher version.";
         if (error is TimeoutException)
             return "Steam did not respond.";
+        if (error is SteamContentServerException content)
+            return content.Failure switch
+            {
+                SteamContentServerFailure.DirectoryRejected => "Steam rejected the content-server directory request.",
+                SteamContentServerFailure.NoEligibleServers when content.Received == 0 =>
+                    "Steam did not provide any content servers for this game.",
+                SteamContentServerFailure.NoEligibleServers =>
+                    "Steam's content-server list had no permitted HTTPS server for this game.",
+                _ => "Steam content-server discovery failed.",
+            };
 
         if (ContainsConnectionFailure(error) || (error is IOException && IsConnectionStage(stage)))
             return ConnectionDescription(stage);

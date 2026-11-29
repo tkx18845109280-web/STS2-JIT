@@ -138,6 +138,34 @@ ef1898322c9f5c86dc1b0758b272a9c440823b4a41ca9a0b82a3aa6b3d206387
 
 ## JIT 实现与剩余验证
 
+### Steam download 阶段与内容服务器目录
+
+`Stage: download`、`InvalidOperationException`、`SteamDepot.OpenAsync` 的组合
+与旧代码中“筛选后没有可用内容服务器”的分支吻合；单个方法名不能确定设备收到的
+具体服务器列表。这个分支位于登录、游戏 ownership ticket、public 分支查询和
+depot key 获取之后、manifest 与实际文件分块传输之前。
+
+SteamKit 3.4.0 的便利接口只把 `https_support=mandatory` 转成 HTTPS / 443，
+把同样支持 TLS 的 `optional` 转成 HTTP / 80，且没有检查目录响应的 `EResult`。
+下载器现在直接读取原始响应，保留 HTTPS 支持声明，只在 `EResult.OK` 时选节点。
+实际请求使用的 `VHost` 与原始 `Host` 都必须通过既有域名规则；未声明 HTTPS、
+代理、China-only 或不允许本 app 的节点继续被拒绝。候选按原始负载排序、按实际
+目标去重，最多选 8 个，最终请求仍只用 HTTPS / 443。
+
+先请求当前 Steam 会话的区域目录；目录拒绝、为空、无合格节点或请求失败时，
+最多再向官方 WebAPI 请求一次全局目录（cell 0）。每次请求有独立的 15 秒期限；
+用户取消直接退出。全局目录请求只获取公开服务器信息，不发送 Steam 登录令牌。
+目录回退成功不能代替后续 manifest request code 和内容下载授权。
+
+两条路径都失败时，`setup-diagnostics-v3` 保留每次原因、固定的目录路线、
+`EResult`、原始 / HTTPS / 允许域名 / 合格节点数量，避免再只显示泛化错误。
+测试使用真实 SteamKit protobuf 类型及 CDN 客户端配合假 HTTP 传输，验证实际
+HTTPS / VHost / 443 请求、响应结果、回退次序、取消和错误保留；不需要游戏账号。
+
+参考：[SteamKit 3.4.0 目录转换](https://github.com/SteamRE/SteamKit/blob/3.4.0/SteamKit2/SteamKit2/Steam/WebAPI/ContentServerDirectoryService.cs)、
+[CM 目录接口](https://github.com/SteamRE/SteamKit/blob/3.4.0/SteamKit2/SteamKit2/Steam/Handlers/SteamContent/SteamContent.cs)、
+[CDN 实际目标构造](https://github.com/SteamRE/SteamKit/blob/3.4.0/SteamKit2/SteamKit2/Steam/CDN/Client.cs)。
+
 ### Steam connect 阶段与连接诊断
 
 `Stage: connect` 中的 `IOException` 不能单独说明磁盘空间不足。旧二维码客户端
@@ -154,7 +182,7 @@ Steam；它还没有证明 Steam 登录、游戏下载或游戏启动成功。
 
 网络 handler 会在 SteamKit 丢弃连接错误之前保留实际异常，并隔离不同尝试的
 诊断，避免晚到的旧错误覆盖新连接。`steam-setup-error.log` 的格式标记现在是
-`setup-diagnostics-v2`，记录固定阶段、异常类型、方法栈及可用的 HTTP / Socket /
+`setup-diagnostics-v3`，记录固定阶段、异常类型、方法栈及可用的 HTTP / Socket /
 WebSocket 错误码；不记录账户、请求 URL、头部、正文或异常 Message/Data。
 连接失败会显示网络故障，下载阶段不明确的 I/O 故障会同时保留传输和文件访问
 两种可能。界面底部在安装阶段显示 JIT 检查已通过，避免继续把连接错误指向配对。
