@@ -133,6 +133,26 @@ ef1898322c9f5c86dc1b0758b272a9c440823b4a41ca9a0b82a3aa6b3d206387
 
 ## JIT 实现与剩余验证
 
+### 准备内存后等待调试器断开
+
+启动器在 `universal.js` 的 operation 0 返回后，在现有后台准备队列中最多等待 5 秒，
+每 25 毫秒读取一次当前 debugger 状态。公开 debugserver 实现会在完成 detach 前
+短暂恢复目标进程，因此从断点返回不能单独证明当前 `P_TRACED` 已清除。
+这修正了原先只读取一次状态就永久报告
+`The debugger did not verifiably detach after preparing memory` 的时序风险。
+
+operation 0 仍只发送一次；等待期间不再发断点。状态为 `Unknown` 或仍附加均不会放行，
+超时后分别显示具体错误；确认断开后仍须通过原生 42→43 执行校验及最终状态复查。
+这项修正不代表 iOS 27.3 或目标 iOS 26 真机已通过验证。
+
+启动诊断现在写入应用 Documents 下的 `jit-startup.log`，上一次保留为
+`jit-startup.previous.log`。它们在游戏和 Mono 初始化前就可用，记录准备阶段、
+detach 等待次数/耗时、`sysctl` 错误与返回长度以及最终校验结果，不记录配对文件、
+Steam 凭据或登录二维码。若仍失败，应提供当前启动日志和完整页面提示；
+游戏初始化后产生的 `jit-game.log` 不能替代这份早期日志。
+
+时序参考：[LLVM debugserver 的 `DoSIGSTOP` / `Detach`](https://github.com/llvm/llvm-project/blob/main/lldb/tools/debugserver/source/MacOSX/MachProcess.mm)。
+
 实现参考 [StikJIT 官方协议](https://github.com/StikDebug/StikJIT/blob/main/INTEGRATION.md)。
 在脚本仍连接时一次准备默认 256 MiB 执行内存，建立共享 backing 的 RX/RW 两个映射，
 然后请求退出调试连接。后续 Mono 申请和回收代码页都在这块已准备的区域内完成，

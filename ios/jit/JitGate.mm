@@ -2,14 +2,61 @@
 #import <objc/runtime.h>
 #import <CoreImage/CoreImage.h>
 #include <dispatch/dispatch.h>
+#include <chrono>
+#include <thread>
+#include <stdio.h>
 #include <dlfcn.h>
+#include <sys/utsname.h>
 #include <unistd.h>
+#include "JitDetachWait.h"
 #include "MonoJitMemory.h"
 #include "JitStartupChecks.h"
 
 static BOOL (*originalLaunch)(id, SEL, UIApplication *, NSDictionary *);
 static NSMutableDictionary<NSString *, NSValue *> *lifecycleMethods;
 static BOOL engineStarted;
+
+static const char *DebuggerStateName(STS2DebuggerState state) {
+    switch (state) {
+        case STS2DebuggerState::Attached: return "attached";
+        case STS2DebuggerState::Detached: return "detached";
+        default: return "unknown";
+    }
+}
+
+static NSString *DebuggerObservationDetails(const STS2DebuggerObservation &observation) {
+    NSString *flags = observation.state == STS2DebuggerState::Unknown ? @"unavailable"
+        : [NSString stringWithFormat:@"0x%x", (unsigned)observation.processFlags];
+    return [NSString stringWithFormat:@"state=%s sysctl=%d errno=%d bytes=%zu/%zu p_flag=%@",
+        DebuggerStateName(observation.state), observation.queryResult, observation.queryError,
+        observation.returnedBytes, sizeof(struct kinfo_proc), flags];
+}
+
+// This log exists before Mono/Godot starts, when jit-game.log does not exist yet.
+// Only local startup state is recorded; no pairing, Steam, or URL contents.
+static void LogJitStartup(NSString *documents, NSString *message) {
+    NSString *line = [NSString stringWithFormat:@"[%@] %@\n", NSDate.date.description, message];
+    fputs(line.UTF8String, stderr);
+    NSString *path = [documents stringByAppendingPathComponent:@"jit-startup.log"];
+    if (FILE *file = fopen(path.fileSystemRepresentation, "a")) {
+        fputs(line.UTF8String, file);
+        fclose(file);
+    }
+}
+
+static void BeginJitStartupLog(NSString *documents) {
+    NSFileManager *files = NSFileManager.defaultManager;
+    NSString *current = [documents stringByAppendingPathComponent:@"jit-startup.log"];
+    if ([files fileExistsAtPath:current]) {
+        NSString *previous = [documents stringByAppendingPathComponent:@"jit-startup.previous.log"];
+        [files removeItemAtPath:previous error:nil];
+        [files moveItemAtPath:current toPath:previous error:nil];
+    }
+    struct utsname systemInfo = {};
+    uname(&systemInfo);
+    LogJitStartup(documents, [NSString stringWithFormat:@"phase=start revision=detach-wait-v1 pid=%d machine=%s system=%@",
+        getpid(), systemInfo.machine, NSProcessInfo.processInfo.operatingSystemVersionString]);
+}
 
 // The framework is embedded by prepare_xcode.py, then also loaded by Godot.
 // Resolve it here without changing the host's Godot/Mono link relationship.
@@ -133,6 +180,7 @@ static void ForwardLifecycle(id service, SEL selector, UIApplication *applicatio
     self.backgroundTask = UIBackgroundTaskInvalid;
     self.txm = STS2JitPresence::Unknown;
     self.documents = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    BeginJitStartupLog(self.documents);
     UIViewController *controller = [UIViewController new];
     controller.view.backgroundColor = UIColor.systemBackgroundColor;
     UIScrollView *scroll = [UIScrollView new];
@@ -300,6 +348,8 @@ static void ForwardLifecycle(id service, SEL selector, UIApplication *applicatio
     }
     self.acquisitionRequested = YES;
     self.requestTime = [NSDate date];
+    LogJitStartup(self.documents, [NSString stringWithFormat:@"phase=request pid=%d txm=%d script=%s",
+        getpid(), (int)self.txm, self.txm == STS2JitPresence::Present ? "universal.js" : "none"]);
     self.enableButton.enabled = NO;
     self.notice.text = @"Waiting for StikDebug. Confirm its request and keep the tunnel connected.";
     [self.application openURL:url options:@{} completionHandler:^(BOOL accepted) {
@@ -324,36 +374,76 @@ static void ForwardLifecycle(id service, SEL selector, UIApplication *applicatio
     static dispatch_queue_t preparationQueue = dispatch_queue_create("dev.sts2.jit.preparation", DISPATCH_QUEUE_SERIAL);
     dispatch_async(preparationQueue, ^{
         NSString *failure = nil;
+        LogJitStartup(self.documents, [NSString stringWithFormat:@"phase=prepare requires_script=%d", (int)requiresScript]);
         bool prepared = runtimeJit.prepare(STS2_JIT_DEFAULT_ARENA_BYTES, requiresScript ? 1 : 0) && runtimeJit.arenaReady();
         bool detached = false;
         bool verified = false;
+        bool observeDetach = false;
         if (!prepared) failure = [NSString stringWithUTF8String:runtimeJit.memoryError()] ?: @"Executable memory preparation failed.";
+        LogJitStartup(self.documents, [NSString stringWithFormat:@"phase=arena prepared=%d", prepared]);
         if (requiresScript) {
-            if (!STS2HasDebuggedFlag() || STS2CurrentDebugger() != STS2DebuggerState::Attached) {
+            STS2DebuggerObservation beforeDetach = STS2ObserveDebugger();
+            LogJitStartup(self.documents, [@"phase=before-detach " stringByAppendingString:DebuggerObservationDetails(beforeDetach)]);
+            if (!STS2HasDebuggedFlag() || beforeDetach.state != STS2DebuggerState::Attached) {
                 if (!failure) failure = @"The debugger detached before the memory preparation protocol completed.";
             } else {
 #if defined(__aarch64__)
                 // Also finish the external session after a failed preparation;
                 // its error still prevents the game from starting.
                 DetachPreparedJit();
-                detached = STS2CurrentDebugger() == STS2DebuggerState::Detached;
+                observeDetach = true;
 #else
                 failure = @"This JIT setup requires an arm64 iOS device.";
 #endif
             }
-        } else detached = STS2CurrentDebugger() == STS2DebuggerState::Detached;
+        } else observeDetach = true;
+        if (observeDetach) {
+            // debugserver can briefly resume the target while stopping it for
+            // PT_DETACH. Returning past the protocol BRK is not proof that
+            // P_TRACED has cleared. Observe only: never send another BRK here.
+            STS2DebuggerObservation observation;
+            STS2DetachWaitResult result = STS2WaitForDebuggerDetach(
+                [&observation]() {
+                    observation = STS2ObserveDebugger();
+                    return observation.state;
+                },
+                []() -> uint64_t {
+                    return (uint64_t)std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now().time_since_epoch()).count();
+                },
+                [](uint64_t milliseconds) { std::this_thread::sleep_for(std::chrono::milliseconds(milliseconds)); },
+                5000, 25);
+            detached = result.confirmed;
+            NSString *details = [NSString stringWithFormat:@"%@ elapsed_ms=%llu observations=%zu",
+                DebuggerObservationDetails(observation), (unsigned long long)result.elapsedMilliseconds,
+                result.observations];
+            LogJitStartup(self.documents, [NSString stringWithFormat:@"phase=detach confirmed=%d %@", detached, details]);
+            if (!detached && !failure) {
+                NSString *reason = observation.state == STS2DebuggerState::Attached
+                    ? @"Could not confirm debugger detachment within 5 seconds. The last observed state was attached."
+                    : (observation.state == STS2DebuggerState::Unknown
+                        ? @"The debugger attachment state could not be read after preparing memory."
+                        : @"Could not confirm debugger detachment within the 5-second setup window.");
+                failure = [NSString stringWithFormat:@"%@\n\n%@\nSee jit-startup.log in this app's folder.", reason, details];
+            }
+        }
         if (!failure) {
             // Operation 0 must have returned and the current attachment must be
             // gone. A sticky CS_DEBUGGED flag alone is not a ready signal.
             if (!detached)
                 failure = @"The debugger did not verifiably detach after preparing memory.";
             else {
+                LogJitStartup(self.documents, @"phase=probe begin");
                 verified = runtimeJit.verify() != 0;
                 if (!verified) failure = [NSString stringWithUTF8String:runtimeJit.startupError()] ?: @"The native JIT memory test failed.";
             }
         }
-        bool ready = STS2StartupProofIsComplete(prepared, detached, verified, STS2CurrentDebugger());
+        STS2DebuggerObservation finalObservation = STS2ObserveDebugger();
+        bool ready = STS2StartupProofIsComplete(prepared, detached, verified, finalObservation.state);
         if (!ready && !failure) failure = @"JIT readiness could not be verified. The game will remain stopped.";
+        LogJitStartup(self.documents, [NSString stringWithFormat:@"phase=proof prepared=%d detached=%d verified=%d ready=%d %@",
+            prepared, detached, verified, ready, DebuggerObservationDetails(finalObservation)]);
+        if (failure) LogJitStartup(self.documents, [@"phase=failure " stringByAppendingString:failure]);
         dispatch_async(dispatch_get_main_queue(), ^{
             self.preparing = NO;
             if (!self.failure) {

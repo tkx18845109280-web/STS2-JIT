@@ -54,7 +54,7 @@ TARGETED_DEVICE_FAMILY = "1,2";
             self.assertFalse(scene["UIApplicationSupportsMultipleScenes"])
             self.assertEqual(scene["UISceneConfigurations"]["UIWindowSceneSessionRoleApplication"][0]
                              ["UISceneDelegateClassName"], "STS2SceneDelegate")
-            for name in ("JitGate.mm", "JitGatePolicy.h", "JitStartupChecks.h", "MonoJitMemory.h",
+            for name in ("JitGate.mm", "JitGatePolicy.h", "JitDetachWait.h", "JitStartupChecks.h", "MonoJitMemory.h",
                          "SteamSetupGate.mm", "SceneLifecycle.mm"):
                 self.assertEqual((host / "StS2" / name).read_bytes(),
                                  (prepare_xcode.ROOT / "ios/jit" / name).read_bytes())

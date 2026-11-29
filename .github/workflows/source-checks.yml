@@ -35,7 +35,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p .cache/native-tests
-          for source in tests/native/MonoJitArenaTests.cpp tests/native/jit_gate_policy.cpp tests/native/install_manifest_values.cpp; do
+          for source in tests/native/MonoJitArenaTests.cpp tests/native/jit_gate_policy.cpp tests/native/jit_detach_wait.cpp tests/native/install_manifest_values.cpp; do
             binary=".cache/native-tests/$(basename "$source" .cpp)"
             c++ -std=c++17 -O2 -pthread -Iios/jit "$source" -o "$binary"
             "$binary"

@@ -1,5 +1,6 @@
 #pragma once
 #include <CoreFoundation/CoreFoundation.h>
+#include <errno.h>
 #include <dlfcn.h>
 #include <mach/mach.h>
 #include <stdint.h>
@@ -15,14 +16,32 @@ inline bool STS2HasDebuggedFlag() {
     return csops(getpid(), 0, &flags, sizeof(flags)) == 0 && (flags & 0x10000000) != 0;
 }
 
-inline STS2DebuggerState STS2CurrentDebugger() {
+struct STS2DebuggerObservation {
+    STS2DebuggerState state = STS2DebuggerState::Unknown;
+    int queryResult = 0;
+    int queryError = 0;
+    size_t returnedBytes = 0;
+    int processFlags = 0;
+};
+
+inline STS2DebuggerObservation STS2ObserveDebugger() {
     int mib[] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()};
     struct kinfo_proc process = {};
     size_t length = sizeof(process);
-    if (sysctl(mib, 4, &process, &length, nullptr, 0) != 0 || length != sizeof(process))
-        return STS2DebuggerState::Unknown;
-    return (process.kp_proc.p_flag & P_TRACED) != 0
+    STS2DebuggerObservation observation;
+    errno = 0;
+    observation.queryResult = sysctl(mib, 4, &process, &length, nullptr, 0);
+    observation.queryError = observation.queryResult == 0 ? 0 : errno;
+    observation.returnedBytes = length;
+    if (observation.queryResult != 0 || length != sizeof(process)) return observation;
+    observation.processFlags = process.kp_proc.p_flag;
+    observation.state = (observation.processFlags & P_TRACED) != 0
         ? STS2DebuggerState::Attached : STS2DebuggerState::Detached;
+    return observation;
+}
+
+inline STS2DebuggerState STS2CurrentDebugger() {
+    return STS2ObserveDebugger().state;
 }
 
 inline bool STS2HasGetTaskAllow() {

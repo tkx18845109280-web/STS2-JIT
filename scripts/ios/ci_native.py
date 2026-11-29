@@ -57,7 +57,7 @@ def ensure_headers():
 
 def object_checks():
     tests = [ROOT / "tests/native" / name for name in (
-        "MonoJitArenaTests.cpp", "jit_gate_policy.cpp", "install_manifest_values.cpp")]
+        "MonoJitArenaTests.cpp", "jit_gate_policy.cpp", "jit_detach_wait.cpp", "install_manifest_values.cpp")]
     if not all(source.is_file() for source in tests):
         raise SystemExit("Native allocator, startup-policy and install-manifest tests must be present")
     sdk = run("xcrun", "--sdk", "iphoneos", "--show-sdk-path", capture=True).strip()

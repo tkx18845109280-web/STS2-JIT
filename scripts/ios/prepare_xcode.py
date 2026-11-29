@@ -89,7 +89,7 @@ def prepare(build, config, content_size):
     info["UISupportedInterfaceOrientations~ipad"] = orientations
     info_path.write_bytes(plistlib.dumps(info))
 
-    for name in ("JitGate.mm", "JitGatePolicy.h", "JitStartupChecks.h", "MonoJitMemory.h"):
+    for name in ("JitGate.mm", "JitGatePolicy.h", "JitDetachWait.h", "JitStartupChecks.h", "MonoJitMemory.h"):
         shutil.copy2(ROOT / "ios/jit" / name, build / "StS2" / name)
     shutil.copy2(ROOT / "ios/jit/SteamSetupGate.mm", build / "StS2/SteamSetupGate.mm")
     shutil.copy2(ROOT / "ios/jit/SceneLifecycle.mm", build / "StS2/SceneLifecycle.mm")
