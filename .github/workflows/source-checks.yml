@@ -58,5 +58,7 @@ jobs:
         run: dotnet build src/STS2Jit/STS2Jit.csproj -c Release -p:UseGameStub=true
       - name: Build JIT dependency adapters
         run: dotnet build src/STS2JitPrepare -c Release
+      - name: Test adapted SteamKit2 assembly loading and offline job IDs
+        run: dotnet run --project tests/jit-adapters/JitAdapterTests.csproj -c Release
       - name: Build JIT support library
         run: dotnet build src/STS2JitSupport -c Release

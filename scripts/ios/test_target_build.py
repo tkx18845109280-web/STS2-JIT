@@ -1,6 +1,7 @@
 """Guard the unsigned iPhone target and actual managed runtime staging."""
 
 import json
+import hashlib
 import os
 from pathlib import Path
 import tempfile
@@ -69,6 +70,27 @@ class IPhoneTargetTests(unittest.TestCase):
 
 
 class RuntimeStagingTests(unittest.TestCase):
+    def test_app_check_detects_an_overwritten_steamkit_adaptation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            managed = Path(temporary)
+            adapted = b"adapted SteamKit runtime fixture"
+            assembly = managed / "SteamKit2.dll"
+            assembly.write_bytes(adapted)
+            receipt = {"adapter": jit.STEAMKIT_IOS_ADAPTER,
+                       "original_sha256": jit.STEAMKIT_ORIGINAL_SHA256,
+                       "adapted_sha256": hashlib.sha256(adapted).hexdigest()}
+            (managed / "steamkit-ios.json").write_text(json.dumps(receipt))
+            self.assertEqual(jit.check_steamkit_adapter(managed), receipt)
+            # A subsequent project staging step must not silently replace it.
+            assembly.write_bytes(b"unadapted or unrelated CopyLocal DLL")
+            with self.assertRaisesRegex(ValueError, "overwritten"):
+                jit.check_steamkit_adapter(managed)
+            assembly.write_bytes(adapted)
+            receipt["adapter"] = "old-adapter"
+            (managed / "steamkit-ios.json").write_text(json.dumps(receipt))
+            with self.assertRaisesRegex(ValueError, "stale"):
+                jit.check_steamkit_adapter(managed)
+
     def test_runtime_closure_retains_ios_bcl_and_adapted_harmony(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

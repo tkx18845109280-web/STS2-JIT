@@ -101,6 +101,7 @@ static class Checks
             await PackPreparationChecks.RunAsync();
             await GameActivationChecks.RunAsync();
             await SteamLoginRecoveryChecks.RunAsync();
+            SetupDiagnosticsChecks.Run();
             Console.WriteLine("Steam downloader checks passed: hashes, resume, corruption, cancellation and CDN policy.");
         }
         finally { Directory.Delete(directory, recursive: true); }

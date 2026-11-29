@@ -3,13 +3,15 @@ using Mono.Cecil.Cil;
 using System.Security.Cryptography;
 
 if (args.Length != 4)
-    throw new ArgumentException("Usage: STS2JitPrepare <harmony|corelib> <input> <support.dll> <output>");
+    throw new ArgumentException("Usage: STS2JitPrepare <harmony|corelib|steamkit> <input> <support.dll> <output>");
 if (Path.GetFullPath(args[1]) == Path.GetFullPath(args[3]))
     throw new ArgumentException("The original assembly must remain unchanged.");
 string expectedHash = args[0] switch
 {
     "harmony" => "ef1898322c9f5c86dc1b0758b272a9c440823b4a41ca9a0b82a3aa6b3d206387",
     "corelib" => "2c04207e84e2b4fff5407d1687e1c85e56db71ad540a6aead1baf00b4a691089",
+    // SteamKit2 3.4.0, lib/net8.0 runtime asset selected by our net9 projects.
+    "steamkit" => SteamKitIosAdapter.OriginalSha256,
     _ => throw new ArgumentException("Unknown assembly adapter.")
 };
 using (var input = File.OpenRead(args[1]))
@@ -25,7 +27,11 @@ ILProcessor Replace(MethodDefinition method)
     return method.Body.GetILProcessor();
 }
 
-if (args[0] == "corelib")
+if (args[0] == "steamkit")
+{
+    SteamKitIosAdapter.Apply(assembly);
+}
+else if (args[0] == "corelib")
 {
     var il = Replace(Method("System.Runtime.CompilerServices.RuntimeFeature", "get_IsDynamicCodeCompiled"));
     il.Emit(OpCodes.Call, Method("System.Runtime.CompilerServices.RuntimeFeature", "get_IsDynamicCodeSupported"));

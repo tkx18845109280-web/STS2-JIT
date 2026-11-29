@@ -28,6 +28,8 @@ STEAM_RUNTIME_ASSEMBLIES = (
     "SteamKit2.dll", "protobuf-net.dll", "protobuf-net.Core.dll",
     "System.IO.Hashing.dll", "ZstdSharp.dll", "Mono.Cecil.dll",
 )
+STEAMKIT_IOS_ADAPTER = "process-time-v1"
+STEAMKIT_ORIGINAL_SHA256 = "70bfc2635b0082c63605d7980aad758992a75cc3f14d6b4a0375e339acd9a4a1"
 
 
 def run(*args, **kwargs):
@@ -62,6 +64,33 @@ def prepare_adapters(managed):
     for mode, source in (("corelib", PACK / "native/System.Private.CoreLib.dll"),
                          ("harmony", ROOT / "upstream/game-refs/0Harmony.dll")):
         run(DOTNET, prepare, mode, source, managed / "STS2JitSupport.dll", managed / source.name)
+    prepare_steamkit_adapter(managed, prepare)
+
+
+def prepare_steamkit_adapter(managed, prepare):
+    # Keep NuGet's original DLL intact. Apply after all project outputs have
+    # been staged so a later CopyLocal cannot overwrite the iOS adaptation.
+    source = CACHE / "managed-build/STS2SteamBootstrap/SteamKit2.dll"
+    if hashlib.sha256(source.read_bytes()).hexdigest() != STEAMKIT_ORIGINAL_SHA256:
+        raise SystemExit("SteamKit2 runtime asset differs from the reviewed net8.0 package")
+    destination = managed / "SteamKit2.dll"
+    run(DOTNET, prepare, "steamkit", source, managed / "STS2JitSupport.dll", destination)
+    receipt = {
+        "adapter": STEAMKIT_IOS_ADAPTER,
+        "original_sha256": STEAMKIT_ORIGINAL_SHA256,
+        "adapted_sha256": hashlib.sha256(destination.read_bytes()).hexdigest(),
+    }
+    (managed / "steamkit-ios.json").write_text(json.dumps(receipt, indent=2) + "\n")
+
+
+def check_steamkit_adapter(managed):
+    receipt = json.loads((managed / "steamkit-ios.json").read_text())
+    digest = hashlib.sha256((managed / "SteamKit2.dll").read_bytes()).hexdigest()
+    if (receipt.get("adapter") != STEAMKIT_IOS_ADAPTER or
+            receipt.get("original_sha256") != STEAMKIT_ORIGINAL_SHA256 or
+            receipt.get("adapted_sha256") != digest or digest == STEAMKIT_ORIGINAL_SHA256):
+        raise ValueError("The staged SteamKit2 iOS adaptation is missing, stale or overwritten")
+    return receipt
 
 
 def copy_to_device(source, destination, cfg):
@@ -301,6 +330,7 @@ def build_shell_unsigned(cfg, host):
     prepare_adapter = ROOT / "src/STS2JitPrepare/bin/Release/net9.0/STS2JitPrepare.dll"
     run(DOTNET, prepare_adapter, "corelib", PACK / "native/System.Private.CoreLib.dll",
         managed / "STS2JitSupport.dll", managed / "System.Private.CoreLib.dll")
+    prepare_steamkit_adapter(managed, prepare_adapter)
 
     for library in (PACK / "native").glob("libSystem.*.dylib"):
         destination = app / "Frameworks" / library.name

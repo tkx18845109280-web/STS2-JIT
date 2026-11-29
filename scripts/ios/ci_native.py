@@ -110,6 +110,7 @@ def app_checks():
     missing = [name for name in jit.STEAM_RUNTIME_ASSEMBLIES if not (app / "Managed" / name).is_file()]
     if missing:
         raise SystemExit("Steam runtime dependency closure is incomplete: " + ", ".join(missing))
+    steamkit_adapter = jit.check_steamkit_adapter(app / "Managed")
     binary = app / "Frameworks/sts2.framework/sts2"
     inspect_binary(app / info["CFBundleExecutable"], "host")
     inspect_binary(binary, "runtime")
@@ -129,6 +130,7 @@ def app_checks():
         "runtime_package_sha256": jit.PACK_SHA256,
         "xcode": run("xcodebuild", "-version", capture=True).strip(),
         "framework_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
+        "steamkit_ios": steamkit_adapter,
         "signing": "unsigned-requires-sideload-signing",
         "game_inputs_included": False, "device_jit_verified": False, "baselib_on_target_verified": False,
     }

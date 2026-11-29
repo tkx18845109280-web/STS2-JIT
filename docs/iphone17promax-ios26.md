@@ -133,6 +133,33 @@ ef1898322c9f5c86dc1b0758b272a9c440823b4a41ca9a0b82a3aa6b3d206387
 
 ## JIT 实现与剩余验证
 
+### Steam 安装阶段的 PlatformNotSupportedException
+
+SteamKit2 3.4.0 创建 `SteamClient` 时调用 `Process.StartTime`，而固定的
+.NET 9.0.20 iOS runtime pack 中 `StartTimeCore` 会直接抛出
+`PlatformNotSupportedException`。二维码登录和保存过登录的下载路径都会经过
+这个构造函数，因此它可能在真正建立 Steam 连接之前中止安装。
+
+构建现在对官方 `lib/net8.0/SteamKit2.dll` 做严格限定的适配：验证版本、SHA-256
+及构造函数 IL 后，只替换这一次时间读取。替代值为首次创建 Steam 客户端时读取的
+`DateTime.Now`，在进程内固定，用作 Steam JobID 的时间种子；不再声称它是真正的
+OS 进程启动时间。原来的 JobID 递增逻辑、连接、认证、内容校验均保留。
+适配后的程序集保留原绑定身份，属于本项目修改的二进制；原上游强名称签名不再
+是这份改写产物的签名证明。构建记录保存原始与适配后 SHA-256。
+
+输入 SHA-256 为 `70bfc2635b0082c63605d7980aad758992a75cc3f14d6b4a0375e339acd9a4a1`。
+签名构建和未签名构建均在托管依赖复制完成后适配。CI 在打包前加载实际暂存的
+SteamKit2 DLL，离线创建客户端并检查 JobID，同时核对适配文件哈希。
+这些检查不代替 iOS 上的实际 Steam 登录和下载。
+
+安装出错时，界面现在显示固定阶段、异常类型和可用的方法名，并将诊断写到
+**文件 → StS2 JIT → `steam-setup-error.log`**。日志仅包含异常类型、HResult 和
+方法元数据，不读取异常文本、请求 URL、令牌或源码路径；日志写入失败会明确提示，
+不会掩盖原始错误。此日志与原生阶段的 `jit-startup.log` 分开。
+
+来源：[SteamKit2 构造函数](https://github.com/SteamRE/SteamKit/blob/3.4.0/SteamKit2/SteamKit2/Steam/SteamClient/SteamClient.cs)、
+[.NET iOS Process 实现](https://github.com/dotnet/runtime/blob/v9.0.20/src/libraries/System.Diagnostics.Process/src/System/Diagnostics/Process.iOS.cs)。
+
 ### 准备内存后等待调试器断开
 
 启动器在 `universal.js` 的 operation 0 返回后，在现有后台准备队列中最多等待 5 秒，

@@ -12,6 +12,7 @@ on:
       - "ios/**"
       - "scripts/ios/**"
       - "tests/native/**"
+      - "tests/jit-adapters/**"
       - "global.json"
 
 permissions:
@@ -94,6 +95,8 @@ jobs:
         run: python3 scripts/ios/build.py build-shell
       - name: Verify iPhone target, linked JIT exports, and game-free dependency closure
         run: python3 scripts/ios/ci_native.py app
+      - name: Load the packaged SteamKit2 iOS adapter without contacting Steam
+        run: .tools/dotnet/dotnet run --project tests/jit-adapters/JitAdapterTests.csproj -c Release -- .cache/xcode-jit/Build/Products/Release-iphoneos/StS2.app/Managed/SteamKit2.dll
       - name: Package unsigned IPA and checksum
         shell: bash
         run: |

@@ -50,9 +50,11 @@ public static class Entry
 
     private static async Task RunAsync()
     {
+        string? documents = null;
+        SetupStage stage = SetupStage.Initialize;
         try
         {
-            string documents = Environment.GetEnvironmentVariable("STS2_DOCUMENTS")
+            documents = Environment.GetEnvironmentVariable("STS2_DOCUMENTS")
                 ?? throw new InvalidOperationException("iOS game documents folder is not configured.");
             Directory.CreateDirectory(documents);
             Status("Checking your Steam login...");
@@ -63,19 +65,22 @@ public static class Entry
                 else Status(p.Phase + "...");
             });
             string root = Path.Combine(documents, "steam-game-downloads");
+            stage = SetupStage.ReadLogin;
             SteamGameDownloader.Receipt downloaded = await SteamLoginRecovery.RunAsync(
-                ReadLogin(), QrLoginAsync,
+                ReadLogin(), () => QrLoginAsync(next => stage = next),
                 login =>
                 {
+                    stage = SetupStage.Download;
                     Status("Verifying that this account owns Slay the Spire 2...");
                     return SteamGameDownloader.DownloadAsync(login.Account, login.Token, root,
                         progress, CancellationToken.None);
-                }, ClearLogin,
+                }, () => { stage = SetupStage.ReadLogin; ClearLogin(); },
                 () => Status("Steam rejected the saved login. Approve a new QR sign-in to continue."))
                 .ConfigureAwait(false);
 
             // Keep the active game untouched until all depot chunks are checked,
             // the pack has been prepared, and the managed files are ready.
+            stage = SetupStage.Prepare;
             Status("Preparing the game for iOS. Keep this app open...");
             var result = await GodotPackPreparation.PrepareAsync(downloaded.Directory,
                 Path.Combine(documents, "steam-game-installs",
@@ -83,29 +88,32 @@ public static class Entry
                     "StS2.pck"), CancellationToken.None, new Progress<string>(Status))
                 .ConfigureAwait(false);
 
+            stage = SetupStage.Activate;
             Status("Installing verified game assemblies...");
             string support = Path.Combine(AppContext.BaseDirectory, "STS2JitSupport.dll");
             await GameActivation.ActivateAsync(downloaded.Directory, documents,
                 downloaded.Manifest, result.OutputPack, CancellationToken.None,
                 (original, destination) => HarmonyAdapter.Adapt(original, support, destination))
                 .ConfigureAwait(false);
+            stage = SetupStage.Ready;
             Status("The game is ready. Close this app fully, reopen it, and enable JIT to play with mods.");
             NativeReady();
         }
         catch (Exception error)
         {
-            // No refresh token, signed Steam URL or exception dump is sent to
-            // the native view. A user can retry after closing and reopening.
+            // Preserve safe method metadata locally without exposing exception
+            // messages, request URLs, credentials or source paths in the view.
+            SetupDiagnosticResult diagnostic = SetupDiagnostics.Record(error, stage, documents);
             string description = error switch
             {
                 UnauthorizedAccessException => "Steam did not confirm that this account owns the game.",
-                SteamLoginFailedException => "Steam sign-in failed. Reopen to try again.",
+                SteamLoginFailedException => "Steam sign-in failed.",
                 InvalidDataException => "The downloaded game files could not be prepared for this launcher version.",
-                IOException => "Storage or file access failed. Free space and reopen to resume.",
-                TimeoutException => "Steam did not respond. Reopen to try again.",
-                _ => "Game setup stopped (" + error.GetType().Name + "). Reopen to retry."
+                IOException => "Storage or file access failed. Check free space before retrying.",
+                TimeoutException => "Steam did not respond.",
+                _ => "Game setup stopped."
             };
-            Status(description);
+            Status(description + "\n\n" + diagnostic.UserDetails);
         }
         finally { Volatile.Write(ref _active, 0); }
     }
@@ -138,11 +146,14 @@ public static class Entry
         finally { NativeFree(pointer); }
     }
 
-    private static async Task<Login> QrLoginAsync()
+    private static async Task<Login> QrLoginAsync(Action<SetupStage> setStage)
     {
         Status("Connecting to Steam for QR sign-in...");
+        setStage(SetupStage.CreateSteamClient);
         using var client = new QrSignInClient();
+        setStage(SetupStage.Connect);
         await client.ConnectAsync(CancellationToken.None).ConfigureAwait(false);
+        setStage(SetupStage.QrAuth);
         QrAuthSession session = await client.Client.Authentication.BeginAuthSessionViaQRAsync(new AuthSessionDetails
         {
             DeviceFriendlyName = "StS2 iOS JIT",
@@ -152,7 +163,9 @@ public static class Entry
         session.ChallengeURLChanged = ShowQr;
         ShowQr();
         Status("Scan the QR code using the Steam app on another device, then approve sign-in.");
+        setStage(SetupStage.Poll);
         AuthPollResult approved = await session.PollingWaitForResultAsync(CancellationToken.None).ConfigureAwait(false);
+        setStage(SetupStage.SaveLogin);
         string steamId = Subject(approved.RefreshToken);
         var credentials = JsonSerializer.Serialize(new
         {

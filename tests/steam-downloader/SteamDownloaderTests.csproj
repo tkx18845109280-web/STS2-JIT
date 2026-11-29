@@ -9,5 +9,6 @@
     <ProjectReference Include="../../src/STS2SteamDownloads/STS2SteamDownloads.csproj" />
     <!-- Exercise the production retry policy without native Keychain or Steam access. -->
     <Compile Include="../../src/STS2SteamBootstrap/SteamLoginRecovery.cs" Link="SteamLoginRecovery.cs" />
+    <Compile Include="../../src/STS2SteamBootstrap/SetupDiagnostics.cs" Link="SetupDiagnostics.cs" />
   </ItemGroup>
 </Project>
