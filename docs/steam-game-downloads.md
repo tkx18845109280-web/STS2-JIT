@@ -3,9 +3,12 @@
 This is an experimental integration based on `feature/steamkit2-integration`,
 commit `8123c7f860f7c49c908f03974b66af1e459dcc5a`. The upstream base has a
 [successful unsigned IPA build](https://github.com/kollier-p/StS2-Launcher-iOS/actions/runs/45306786193).
-The integrated iOS 26 allocator, startup, SteamKit iOS initialization and integrity changes have now passed
-the [full unsigned Xcode build and artifact checks](https://github.com/tkx18845109280-web/STS2-JIT/actions/runs/46263970552)
-at commit `589fa9aa443fc7bebe4198287a339d2cf13df79f`. Physical-device Steam
+The integrated iOS 26 allocator, startup, SteamKit iOS initialization, connection retries,
+transport diagnostics and integrity changes have now passed the
+[full unsigned Xcode build and artifact checks](https://github.com/tkx18845109280-web/STS2-JIT/actions/runs/46267685908)
+at commit `a5e9fdab177db4627f0c886c7fdf0252e1487889`. The matching
+[source checks](https://github.com/tkx18845109280-web/STS2-JIT/actions/runs/46267685966)
+also passed. Physical-device Steam
 sign-in/download/game boot remains unverified. See the [target guide](iphone17promax-ios26.md).
 
 ## Architecture
